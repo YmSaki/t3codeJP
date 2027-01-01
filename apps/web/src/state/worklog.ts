@@ -1,17 +1,25 @@
-import { useAtomRefresh, useAtomValue } from "@effect/atom-react";
+import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import { toServerClock } from "@t3tools/client-runtime/clock";
 import {
   createWorklogEnvironmentAtoms,
   mergeEnvironmentWorklogs,
   resolveWorklogEnvironmentSelection,
+  resolveWorklogSources,
   type MergedWorklogViewModel,
+  type WorklogSourceResponse,
 } from "@t3tools/client-runtime/state/worklog";
 import { AuthOrchestrationOperateScope, AuthOrchestrationReadScope } from "@t3tools/contracts/auth";
-import type { AgentWorklogEntry, IcalFeedId, WorklogFilter } from "@t3tools/contracts/worklog";
+import type {
+  AgentWorklogEntry,
+  IcalFeedId,
+  WorklogFilter,
+  WorklogPeerSyncStatus,
+} from "@t3tools/contracts/worklog";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import { msg, useMessages } from "gt-react";
+import { useContext } from "react";
 
 import { connectionAtomRuntime } from "../connection/runtime";
 
@@ -28,9 +36,11 @@ export interface EnvironmentWorklogStatus {
   readonly label: string;
   readonly isConnected: boolean;
   readonly canOperate: boolean;
+  readonly isLoaded: boolean;
   readonly isPending: boolean;
   readonly error: string | null;
   readonly entries: ReadonlyArray<AgentWorklogEntry>;
+  readonly peerSync?: WorklogPeerSyncStatus;
 }
 
 interface MultiEnvironmentWorklogAtomKey {
@@ -39,14 +49,13 @@ interface MultiEnvironmentWorklogAtomKey {
   readonly timeZone: string;
 }
 
-type WorklogQueryStatus = Omit<EnvironmentWorklogStatus, "error"> & {
-  readonly error: string | null;
-};
 const worklogByWindowAtom = Atom.family((windowKey: string) =>
-  Atom.make((get): ReadonlyArray<WorklogQueryStatus> => {
+  Atom.make((get) => {
     const parsed = JSON.parse(windowKey) as MultiEnvironmentWorklogAtomKey;
     const presentations = get(environmentPresentations.presentationsAtom);
-    const statuses: Array<WorklogQueryStatus> = [];
+    const statuses = new Map<EnvironmentId, EnvironmentWorklogStatus>();
+    const responses: WorklogSourceResponse[] = [];
+    const queries: Array<ReturnType<typeof worklogEnvironment.query>> = [];
 
     for (const [environmentId, presentation] of presentations) {
       const isConnected = presentation.connection.phase === "connected";
@@ -54,47 +63,50 @@ const worklogByWindowAtom = Atom.family((windowKey: string) =>
       const canRead = sessionHasScope(sessionResult, AuthOrchestrationReadScope);
       const canOperate = get(worklogEnvironment.backfill.permissionAtom(environmentId));
 
-      if (!isConnected || !canRead) {
-        statuses.push({
-          environmentId,
-          label: presentation.entry.target.label,
-          isConnected,
-          canOperate,
-          isPending: false,
-          error: null,
-          entries: [],
-        });
-        continue;
+      const query =
+        isConnected && canRead
+          ? worklogEnvironment.query({
+              environmentId,
+              input: {
+                filter: { since: parsed.since, until: parsed.until },
+                mode: "raw",
+                timeZone: parsed.timeZone,
+                includePeers: true,
+              },
+            })
+          : null;
+      const result = query && get(query);
+      if (query && !result?.waiting) queries.push(query);
+      if (result && AsyncResult.isSuccess(result)) {
+        responses.push({ environmentId, ...result.value });
       }
-
-      const result = get(
-        worklogEnvironment.query({
-          environmentId,
-          input: {
-            filter: {
-              since: parsed.since,
-              until: parsed.until,
-            },
-            mode: "raw",
-            timeZone: parsed.timeZone,
-            includePeers: false,
-          },
-        }),
-      );
-
-      const data = AsyncResult.getOrElse(result, () => null);
-      statuses.push({
+      statuses.set(environmentId, {
         environmentId,
         label: presentation.entry.target.label,
         isConnected,
         canOperate,
-        isPending: result.waiting,
-        error: result._tag === "Failure" ? msg("Failed to load worklog from environment.") : null,
-        entries: data?.entries ?? [],
+        isLoaded: false,
+        isPending: result?.waiting ?? false,
+        error: result?._tag === "Failure" ? msg("Failed to load worklog from environment.") : null,
+        entries: [],
       });
     }
 
-    return statuses;
+    for (const { environmentId, entries, peerSync } of resolveWorklogSources(responses)) {
+      const existing = statuses.get(environmentId);
+      statuses.set(environmentId, {
+        environmentId,
+        label: existing?.label ?? peerSync?.label ?? environmentId,
+        isConnected: existing?.isConnected ?? false,
+        canOperate: existing?.canOperate ?? false,
+        isLoaded: true,
+        isPending: existing?.isPending ?? false,
+        error: existing?.error ?? null,
+        entries,
+        ...(peerSync ? { peerSync } : {}),
+      });
+    }
+    return { statuses: [...statuses.values()], queries };
   }).pipe(Atom.withLabel(`web-worklog:window:${windowKey}`)),
 );
 
@@ -124,11 +136,15 @@ export function useMultiEnvironmentWorklog(params: {
   });
   const atom = worklogByWindowAtom(windowKey);
   const m = useMessages();
-  const environmentStatuses = useAtomValue(atom).map((status) => ({
+  const { statuses } = useAtomValue(atom);
+  const environmentStatuses = statuses.map((status) => ({
     ...status,
     error: status.error === null ? null : m(status.error),
   }));
-  const refresh = useAtomRefresh(atom);
+  const registry = useContext(RegistryContext);
+  const refresh = () => {
+    for (const query of registry.get(atom).queries) registry.refresh(query);
+  };
 
   const selection = resolveWorklogEnvironmentSelection(
     environmentStatuses,
@@ -144,10 +160,10 @@ export function useMultiEnvironmentWorklog(params: {
         };
 
   const merged = mergeEnvironmentWorklogs({
-    entriesByEnvironment: activeStatuses.map(({ environmentId, entries }) => ({
+    entriesByEnvironment: activeStatuses.map(({ environmentId, entries, peerSync }) => ({
       environmentId,
       entries,
-      nowMs: toServerClock(environmentId, params.nowMs),
+      nowMs: peerSync ? undefined : toServerClock(environmentId, params.nowMs),
     })),
     mode: params.mode,
     gapToleranceMinutes: params.gapToleranceMinutes,
@@ -158,9 +174,7 @@ export function useMultiEnvironmentWorklog(params: {
   });
 
   const pendingCount = activeStatuses.filter((status) => status.isPending).length;
-  const loadedCount = activeStatuses.filter(
-    (status) => status.isConnected && !status.isPending && status.error === null,
-  ).length;
+  const loadedCount = activeStatuses.filter((status) => status.isLoaded).length;
 
   return {
     environmentStatuses,

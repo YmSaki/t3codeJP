@@ -1,5 +1,7 @@
 import { useNavigation } from "@react-navigation/native";
 import { shiftWorklogAnchorMs } from "@t3tools/client-runtime/state/worklog";
+import { formatRelativeTimeLabel } from "@t3tools/client-runtime/relative-time";
+import type { WorklogPeerSyncStatus } from "@t3tools/contracts/worklog";
 import { formatDuration } from "@t3tools/shared/orchestrationTimingCopy";
 import { T, useGT, useMessages } from "gt-react-native";
 import { useState } from "react";
@@ -12,6 +14,7 @@ import { Button } from "../../components/ui/Button";
 import { IconButton } from "../../components/ui/IconButton";
 import { Notice } from "../../components/ui/Notice";
 import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScrollView";
+import { useNowMinuteMs } from "../../lib/clock";
 import { SettingsScreen } from "../settings/components/SettingsScreen";
 import { useWorklogDay } from "./useWorklogDay";
 
@@ -25,7 +28,23 @@ export function WorklogRouteScreen() {
   const navigation = useNavigation();
   const insets = useSafeAreaInsets();
   const [anchorMs, setAnchorMs] = useState(() => Date.now());
-  const { day, pending, failedEnvironmentIds, summary, layout, refresh } = useWorklogDay(anchorMs);
+  const { day, pending, failedEnvironmentIds, peerSync, summary, layout, refresh } =
+    useWorklogDay(anchorMs);
+  const nowMs = useNowMinuteMs(peerSync.length > 0);
+  const describePeer = (peer: WorklogPeerSyncStatus) => {
+    const time =
+      peer.lastSyncedAt === null ? null : formatRelativeTimeLabel(peer.lastSyncedAt, m, nowMs);
+    switch (peer.state) {
+      case "synced":
+        return time ? gt`Synced ${{ time }}` : gt`Synced`;
+      case "pending":
+        return gt`Waiting for the first sync`;
+      case "failed":
+        return time ? gt`Sync failed. Last synced ${{ time }}` : gt`Sync failed`;
+      case "unsupported":
+        return gt`Update this environment to sync its worklog`;
+    }
+  };
   const dateLabel = new Intl.DateTimeFormat(undefined, { dateStyle: "full" }).format(
     new Date(day.year, day.month - 1, day.day),
   );
@@ -67,6 +86,22 @@ export function WorklogRouteScreen() {
             icon="exclamationmark.triangle"
             message={gt`${{ count: failedEnvironmentIds.length }} environments could not load their worklog.`}
           />
+        ) : null}
+        {peerSync.length > 0 ? (
+          <View className="gap-1">
+            {peerSync.map((peer) => (
+              <Text
+                key={peer.environmentId}
+                className={
+                  peer.state === "failed" || peer.state === "unsupported"
+                    ? "text-xs text-danger-foreground"
+                    : "text-xs text-foreground-muted"
+                }
+              >
+                {`${peer.label ?? peer.environmentId} · ${describePeer(peer)}`}
+              </Text>
+            ))}
+          </View>
         ) : null}
         <View className="flex-row gap-3">
           <Stat label={gt`Working time`} value={formatDuration(summary?.unionDurationMs ?? 0, m)} />

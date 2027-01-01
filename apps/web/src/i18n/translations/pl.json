@@ -14813,5 +14813,11 @@
   "b6a3887f9f88accc": ["Różnie · połączono na ", ["count"], " z ", ["total"]],
   "48f84d1e9a268072": ["Różnie · zalogowano na ", ["count"], " z ", ["total"]],
   "e093287cf174e3bb": "Brak uprawnień do zmiany",
-  "2b2a670d42a82cb0": "Wyłączone"
+  "2b2a670d42a82cb0": "Wyłączone",
+  "5a8ec626bccfe69d": ["Zsynchronizowano ", ["time"]],
+  "bc8a80b073b7c898": "Zsynchronizowano",
+  "f88f293c0a978e27": "Oczekiwanie na pierwszą synchronizację",
+  "d60a0c245dceb7e2": ["Synchronizacja nie powiodła się. Ostatnia synchronizacja ", ["time"]],
+  "cfab4492c4e1d9a2": "Synchronizacja nie powiodła się",
+  "aaa1f56ae536be7f": "Zaktualizuj to środowisko, aby synchronizować dziennik pracy"
 }

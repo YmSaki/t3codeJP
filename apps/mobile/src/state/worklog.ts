@@ -1,9 +1,11 @@
 import { useAtomRefresh, useAtomValue } from "@effect/atom-react";
 import {
   createWorklogEnvironmentAtoms,
+  resolveWorklogSources,
   type EnvironmentWorklogEntries,
 } from "@t3tools/client-runtime/state/worklog";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { WorklogPeerSyncStatus } from "@t3tools/contracts/worklog";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 
@@ -22,9 +24,10 @@ export interface WorklogWindowEntries {
   readonly entriesByEnvironment: ReadonlyArray<EnvironmentWorklogEntries>;
   readonly pending: boolean;
   readonly failedEnvironmentIds: ReadonlyArray<EnvironmentId>;
+  /** Linked environments seen only through another environment's cache. */
+  readonly peerSync: ReadonlyArray<WorklogPeerSyncStatus>;
 }
 
-// Each machine answers for itself; the client merges them, so peers are not asked twice.
 const worklogWindows = Atom.family((key: string) => {
   const query = JSON.parse(key) as WorklogWindowQuery;
   const machineQuery = (environmentId: EnvironmentId) =>
@@ -34,7 +37,7 @@ const worklogWindows = Atom.family((key: string) => {
         filter: { since: query.sinceIso, until: query.untilIso },
         mode: "merged",
         timeZone: query.timeZone,
-        includePeers: false,
+        includePeers: true,
       },
     });
   return Atom.readable(
@@ -43,15 +46,18 @@ const worklogWindows = Atom.family((key: string) => {
         environmentId,
         result: get(machineQuery(environmentId)),
       }));
+      const sources = resolveWorklogSources(
+        results.flatMap(({ environmentId, result }) =>
+          AsyncResult.isSuccess(result) ? [{ environmentId, ...result.value }] : [],
+        ),
+      );
       return {
-        entriesByEnvironment: results.map(({ environmentId, result }) => ({
-          environmentId,
-          entries: AsyncResult.getOrElse(result, () => null)?.entries ?? [],
-        })),
+        entriesByEnvironment: sources,
         pending: results.some(({ result }) => result.waiting),
         failedEnvironmentIds: results
           .filter(({ result }) => result._tag === "Failure")
           .map(({ environmentId }) => environmentId),
+        peerSync: sources.flatMap((source) => source.peerSync ?? []),
       };
     },
     (refresh) =>

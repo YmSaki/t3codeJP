@@ -562,7 +562,7 @@ import {
 } from "./sourceControl.ts";
 import { VcsError } from "./vcs.ts";
 import { Project, ProjectMutation, ProjectMutationError } from "./project.ts";
-import { PositiveInt } from "./baseSchemas.ts";
+import { ForwardCompatibleArray, PositiveInt } from "./baseSchemas.ts";
 import {
   PeerNodeHealthListResult,
   WebPushError,
@@ -669,6 +669,7 @@ import {
   MergedWorklogBlock,
   WorklogError,
   WorklogFilter,
+  WorklogPeerSyncStatus,
   WorklogRangeStats,
 } from "./worklog.ts";
 
@@ -3636,6 +3637,8 @@ const WsWorklogQueryRpc = Rpc.make(WS_METHODS.worklogQuery, {
       }),
     ),
     dayLayouts: Schema.Record(Schema.String, Schema.Array(Schema.Unknown)),
+    /** Present when the query included linked environments' cached entries. */
+    peerSync: Schema.optional(ForwardCompatibleArray(WorklogPeerSyncStatus)),
   }),
   error: WorklogRpcError,
 });

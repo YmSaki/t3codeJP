@@ -9,7 +9,7 @@ import {
   PositiveInt,
 } from "@t3tools/contracts/baseSchemas";
 import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
-import { WorklogEntryId } from "@t3tools/contracts/worklog";
+import { type AgentWorklogEntry, WorklogEntryId } from "@t3tools/contracts/worklog";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -19,6 +19,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 
 import { runMigrations } from "../persistence/Migrations.ts";
 import Migration110Worklog from "../persistence/Migrations/110_Worklog.ts";
+import WorklogPeerSync from "../persistence/Migrations/206_WorklogPeerSync.ts";
 import { WorklogService, layer as worklogServiceLayer, make } from "./WorklogService.ts";
 import { layer as worklogStoreLayer, WorklogStore } from "./WorklogStore.ts";
 
@@ -32,7 +33,7 @@ describe("WorklogService", () => {
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
       yield* runMigrations();
-      yield* Migration110Worklog;
+      yield* WorklogPeerSync;
 
       yield* sql`
         INSERT INTO orchestration_v2_projection_threads (
@@ -129,16 +130,47 @@ describe("WorklogService", () => {
         (yield* configured.renderIcalFeedByToken(feed.rawToken)).icsText,
         icalBefore.icsText,
       );
+      const serverId = EnvironmentId.make("env-server-own");
+      const serverFilter = { environmentIds: [serverId] };
+      const current = yield* configured.queryWorklog({ filter: serverFilter });
+      assert.deepStrictEqual(
+        current.entries.map((entry) => [entry.runId, entry.environmentId]),
+        [
+          [RunId.make("run-100"), serverId],
+          [RunId.make("run-101"), serverId],
+        ],
+      );
+      assert.strictEqual(
+        (yield* configured.getStats({ filter: serverFilter })).totalEntriesCount,
+        2,
+      );
+      const firstPage = yield* configured.listLocalChanges(null, 1);
+      const secondPage = yield* configured.listLocalChanges(firstPage.nextCursor, 1);
+      assert.deepStrictEqual([...firstPage.entries, ...secondPage.entries], current.entries);
+      assert.deepStrictEqual(yield* configured.listLocalChanges(secondPage.nextCursor, 1), {
+        entries: [],
+        nextCursor: secondPage.nextCursor,
+      });
+
+      // Older backfills could store a connection label that now belongs to a peer.
+      const peerId = EnvironmentId.make("peer-connection-id");
+      yield* sql`UPDATE agent_worklog_entries SET environment_id = ${peerId} WHERE run_id = 'run-100'`;
+      const peerOnly = yield* configured.queryWorklog({ filter: { environmentIds: [peerId] } });
+      assert.deepStrictEqual(peerOnly.entries, []);
+      assert.deepStrictEqual(
+        (yield* configured.queryWorklog({ filter: serverFilter })).entries,
+        current.entries,
+      );
     }).pipe(Effect.provide(testLayer)),
   );
 
   it.effect(
-    "ingests external CLI sessions idempotently while skipping overlaps with T3 runs, and merges peer entries",
+    "ingests external CLI sessions idempotently while skipping overlaps with T3 runs, and merges cached peer entries",
     () =>
       Effect.gen(function* () {
         const sql = yield* SqlClient.SqlClient;
         yield* runMigrations();
-        yield* Migration110Worklog;
+        yield* WorklogPeerSync;
 
         yield* sql`
         INSERT INTO orchestration_v2_projection_threads (
@@ -212,53 +244,78 @@ describe("WorklogService", () => {
         ]);
         assert.strictEqual(reIngest.ingestedCount, 1);
 
-        // Query with peer fetcher injecting a remote PC's worklog entry
-        const queried = yield* service.queryWorklog({
-          timeZone: "UTC",
-          peerFetcher: () =>
-            Effect.succeed([
-              {
-                id: WorklogEntryId.make("wl-peer-1"),
-                source: "t3_run",
-                environmentId: EnvironmentId.make("env-remote-mac"),
-                projectId: ProjectId.make("proj-remote"),
-                projectTitle: TrimmedNonEmptyString.make("Remote Mac Project"),
-                threadId: ThreadId.make("thread-remote-1"),
-                runId: RunId.make("run-remote-1"),
-                threadRole: "worker",
-                provider: ProviderDriverKind.make("cursor"),
-                title: TrimmedNonEmptyString.make("Remote Cursor Run"),
-                status: "completed",
-                startedAt: "2026-11-22T10:15:00.000Z",
-                endedAt: "2026-11-22T11:15:00.000Z",
-                durationMs: NonNegativeInt.make(3_600_000),
-                turnCount: PositiveInt.make(3),
-                stats: {
-                  changedFilesCount: NonNegativeInt.make(2),
-                  commandsCount: NonNegativeInt.make(3),
-                  inputTokens: NonNegativeInt.make(4000),
-                  outputTokens: NonNegativeInt.make(1000),
-                  cachedTokens: NonNegativeInt.make(1000),
-                  estimatedCostUsd: 0.15,
-                },
-              },
-            ]),
+        const remoteRun: AgentWorklogEntry = {
+          id: WorklogEntryId.make("wl-peer-1"),
+          source: "t3_run",
+          environmentId: EnvironmentId.make("env-remote-mac"),
+          projectId: ProjectId.make("proj-remote"),
+          projectTitle: TrimmedNonEmptyString.make("Remote Mac Project"),
+          threadId: ThreadId.make("thread-remote-1"),
+          runId: RunId.make("run-remote-1"),
+          threadRole: "worker",
+          provider: ProviderDriverKind.make("cursor"),
+          title: TrimmedNonEmptyString.make("Remote Cursor Run"),
+          status: "completed",
+          startedAt: "2026-11-22T10:15:00.000Z",
+          endedAt: "2026-11-22T11:15:00.000Z",
+          durationMs: NonNegativeInt.make(3_600_000),
+          turnCount: PositiveInt.make(3),
+          stats: {
+            changedFilesCount: NonNegativeInt.make(2),
+            commandsCount: NonNegativeInt.make(3),
+            inputTokens: NonNegativeInt.make(4000),
+            outputTokens: NonNegativeInt.make(1000),
+            cachedTokens: NonNegativeInt.make(1000),
+            estimatedCostUsd: 0.15,
+          },
+        };
+        yield* (yield* WorklogStore).applyPeerChanges({
+          environmentId: remoteRun.environmentId,
+          label: "Mac",
+          cursor: { updatedAt: remoteRun.endedAt, id: remoteRun.id },
+          syncedAt: "2026-11-22T12:00:00.000Z",
+          entries: [
+            remoteRun,
+            {
+              ...remoteRun,
+              id: WorklogEntryId.make("wl-peer-older"),
+              startedAt: "2026-11-22T10:16:00.000Z",
+              endedAt: "2026-11-22T10:45:00.000Z",
+              durationMs: NonNegativeInt.make(29 * 60_000),
+            },
+          ],
         });
+        const queried = yield* service.queryWorklog({ timeZone: "UTC" });
 
         assert.strictEqual(queried.entries.length, 3);
-        const stats = yield* service.getStats({
-          timeZone: "UTC",
-          peerEntries: queried.entries.filter((e) => e.environmentId === "env-remote-mac"),
-        });
+        assert.deepStrictEqual(
+          queried.peerSync?.map((peer) => [peer.environmentId, peer.state]),
+          [["env-remote-mac", "synced"]],
+        );
+        const stats = yield* service.getStats({ timeZone: "UTC" });
+        const localOnly = yield* service.queryWorklog({ includePeers: false });
+        assert.strictEqual(localOnly.entries.length, 2);
+        assert.isUndefined(localOnly.peerSync);
         assert.strictEqual(stats.totalEntriesCount, 3);
         assert.strictEqual(stats.maxConcurrency, 2);
         assert.strictEqual(stats.byProvider.length, 3);
+        const peerFilter = {
+          environmentIds: [EnvironmentId.make("env-remote-mac")],
+          searchQuery: TrimmedNonEmptyString.make("remote mac"),
+        };
+        const remote = yield* service.getStats({ filter: peerFilter });
+        assert.strictEqual(remote.totalEntriesCount, 1);
+        assert.strictEqual(remote.totalDurationMs, remoteRun.durationMs);
+        assert.strictEqual(remote.totals.inputTokens, 4000);
+        assert.strictEqual((yield* service.getStats({ includePeers: false })).totalEntriesCount, 2);
+        assert.strictEqual((yield* service.listLocalChanges(null, 10)).entries.length, 2);
       }).pipe(Effect.provide(testLayer)),
   );
 
   it.effect("manages iCal feeds and renders deterministic RFC 5545 output and ETag by token", () =>
     Effect.gen(function* () {
       yield* Migration110Worklog;
+      yield* WorklogPeerSync;
       const service = yield* WorklogService;
 
       yield* service.ingestExternalSessions([
@@ -288,17 +345,21 @@ describe("WorklogService", () => {
       const local = storedBefore[0]!;
       const legacyUid = `UID:${String(local.id).replace(/[^a-zA-Z0-9._:-]/g, "-")}@t3.codes`;
       assert.deepStrictEqual(rendered1.icsText.match(/^UID:.*$/gm), [legacyUid]);
-      const withPeers = yield* make({
-        peerFetcher: () =>
-          Effect.succeed([
-            {
-              ...local,
-              environmentId: EnvironmentId.make("env-a"),
-              title: TrimmedNonEmptyString.make("Peer release notes"),
-            },
-          ]),
+      const peerId = EnvironmentId.make("env-a");
+      yield* store.applyPeerChanges({
+        environmentId: peerId,
+        label: null,
+        cursor: { updatedAt: local.endedAt, id: local.id },
+        syncedAt: local.endedAt,
+        entries: [
+          {
+            ...local,
+            environmentId: peerId,
+            title: TrimmedNonEmptyString.make("Peer release notes"),
+          },
+        ],
       });
-      const combined = yield* withPeers.renderIcalFeedByToken("feed-token-123");
+      const combined = yield* service.renderIcalFeedByToken("feed-token-123");
       const events = combined.icsText.split("BEGIN:VEVENT\r\n").slice(1);
       assert.strictEqual(events.length, 2);
       const uids = combined.icsText.match(/^UID:.*$/gm) ?? [];
@@ -312,6 +373,7 @@ describe("WorklogService", () => {
         `${legacyUid}\r\n`,
       );
       assert.deepStrictEqual(yield* store.queryEntries(), storedBefore);
+      yield* store.removePeers([peerId]);
       assert.strictEqual(
         (yield* service.renderIcalFeedByToken("feed-token-123")).icsText,
         rendered1.icsText,
@@ -337,6 +399,7 @@ describe("WorklogService", () => {
   it.effect("handles large datasets and produces RFC 5545 compliant folded iCal output", () =>
     Effect.gen(function* () {
       yield* Migration110Worklog;
+      yield* WorklogPeerSync;
       const service = yield* WorklogService;
 
       const baseTime = DateTime.makeUnsafe("2026-11-01T00:00:00.000Z");

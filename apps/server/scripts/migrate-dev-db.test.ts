@@ -235,6 +235,11 @@ it.layer(Layer.merge(NodeServices.layer, NodeCrypto.layerDigest))("migrate-dev-d
             (id, rule_id, project_id, event_kind, dedupe_key, summary, outcome, occurred_at)
             VALUES ('monitor-event-1', 'rule-1', 'project-kept', 'branch_push', 'commit-1',
               'Production event', 'triggered', '2026-08-01')`;
+          yield* sql`INSERT INTO peer_worklog_entries
+            (environment_id, entry_id, started_at, ended_at, entry_json)
+            VALUES ('env-peer', 'wl-peer', '2026-08-01', '2026-08-01', '{}')`;
+          yield* sql`INSERT INTO peer_worklog_sync_state (environment_id, state)
+            VALUES ('env-peer', 'synced')`;
           yield* sql`INSERT INTO ical_feeds (id, name, token_hash, created_at, updated_at)
             VALUES ('feed-1', 'Production calendar',
               ${WorklogStore.hashIcalFeedToken("production-feed-token")}, '2026-08-01', '2026-08-01')`;
@@ -282,6 +287,7 @@ it.layer(Layer.merge(NodeServices.layer, NodeCrypto.layerDigest))("migrate-dev-d
             folders: number;
             workflows: number;
             messages: number;
+            peerWorklog: number;
           }>`
             SELECT
               (SELECT COUNT(*) FROM auth_sessions) AS auth,
@@ -298,7 +304,9 @@ it.layer(Layer.merge(NodeServices.layer, NodeCrypto.layerDigest))("migrate-dev-d
               (SELECT COUNT(*) FROM ical_feeds) AS icalFeeds,
               (SELECT COUNT(*) FROM task_folders) AS folders,
               (SELECT COUNT(*) FROM workflow_runs) AS workflows,
-              (SELECT COUNT(*) FROM cluster_messages) AS messages`;
+              (SELECT COUNT(*) FROM cluster_messages) AS messages,
+              (SELECT COUNT(*) FROM peer_worklog_entries) +
+                (SELECT COUNT(*) FROM peer_worklog_sync_state) AS peerWorklog`;
           const store = yield* WorklogStore.WorklogStore;
           assert.isNull(yield* store.verifyFeedToken("production-feed-token"));
           return { threads, events, sessions, pullRequest, project, leftovers };
@@ -357,6 +365,7 @@ it.layer(Layer.merge(NodeServices.layer, NodeCrypto.layerDigest))("migrate-dev-d
         folders: 0,
         workflows: 0,
         messages: 0,
+        peerWorklog: 0,
       });
     }),
   );

@@ -332,7 +332,7 @@ const layerPeersAndHandoff = Layer.mergeAll(
 const layerToolServices = Layer.mergeAll(
   AgentProfileService.layer,
   CheckpointDiffQuery.layer,
-  WorklogRuntimeWiring.layerWithPeers().pipe(Layer.provide(WorklogStore.layer)),
+  WorklogRuntimeWiring.layer().pipe(Layer.provide(WorklogStore.layer)),
   ArtifactRuntimeWiring.layer.pipe(Layer.provide(ArtifactStore.layer)),
   PmRuntimeWiring.layer,
   RepoMonitorRuntimeWiring.layer.pipe(

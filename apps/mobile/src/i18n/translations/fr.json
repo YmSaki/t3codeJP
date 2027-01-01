@@ -8084,5 +8084,11 @@
   "57cdf8a072906efa": ["Mixte · vérification impossible : ", ["environment"]],
   "b6a3887f9f88accc": ["Mixte · connecté sur ", ["count"], " sur ", ["total"]],
   "48f84d1e9a268072": ["Mixte · connecté sur ", ["count"], " sur ", ["total"]],
-  "e093287cf174e3bb": "Pas d'autorisation de le modifier"
+  "e093287cf174e3bb": "Pas d'autorisation de le modifier",
+  "5a8ec626bccfe69d": ["Synchronisé ", ["time"]],
+  "bc8a80b073b7c898": "Synchronisé",
+  "f88f293c0a978e27": "En attente de la première synchronisation",
+  "d60a0c245dceb7e2": ["Échec de la synchronisation. Dernière synchronisation ", ["time"]],
+  "cfab4492c4e1d9a2": "Échec de la synchronisation",
+  "aaa1f56ae536be7f": "Mettez à jour cet environnement pour synchroniser son journal de travail"
 }

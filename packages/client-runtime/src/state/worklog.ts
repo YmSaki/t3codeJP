@@ -1,4 +1,8 @@
-import type { AgentWorklogEntry, WorklogFilter } from "@t3tools/contracts/worklog";
+import type {
+  AgentWorklogEntry,
+  WorklogFilter,
+  WorklogPeerSyncStatus,
+} from "@t3tools/contracts/worklog";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { WS_METHODS } from "@t3tools/contracts/rpc";
 import {
@@ -298,9 +302,6 @@ export function mergeEnvironmentWorklogs(input: {
         queriedEnvironmentId: environmentId,
         ...agentWorklogEntryToCore(entry, nowMs),
       };
-      if (!matchesClientWorklogFilter(core, input.filter)) {
-        continue;
-      }
       const key = JSON.stringify([
         core.queriedEnvironmentId,
         core.environmentId,
@@ -314,7 +315,10 @@ export function mergeEnvironmentWorklogs(input: {
     }
   }
 
-  const deduped = deduplicateWorklogEntries([...byCompositeKey.values()]);
+  // Filtering older copies first can bring back a running run that has already finished.
+  const deduped = deduplicateWorklogEntries(
+    [...byCompositeKey.values()].filter((entry) => matchesClientWorklogFilter(entry, input.filter)),
+  );
   const entries = [...deduped.entries].sort(
     (a, b) =>
       a.startedAt.localeCompare(b.startedAt) ||
@@ -396,6 +400,60 @@ export function resolveWorklogBackfillEnvironmentIds(
     targets.add(status.environmentId);
   }
   return [...targets];
+}
+
+export interface WorklogSourceResponse {
+  readonly environmentId: EnvironmentId;
+  readonly entries: ReadonlyArray<AgentWorklogEntry>;
+  readonly peerSync?: ReadonlyArray<WorklogPeerSyncStatus> | undefined;
+}
+
+/** Only successful reads count as direct. A legacy stored environment label is not a peer link. */
+export function resolveWorklogSources(
+  responses: ReadonlyArray<WorklogSourceResponse>,
+): ReadonlyArray<EnvironmentWorklogEntries & { readonly peerSync?: WorklogPeerSyncStatus }> {
+  const direct = new Set(responses.map(({ environmentId }) => environmentId));
+  type PeerCopy = {
+    environmentId: EnvironmentId;
+    peerSync: WorklogPeerSyncStatus;
+    entries: AgentWorklogEntry[];
+  };
+  const peers = new Map<EnvironmentId, PeerCopy>();
+  const local = responses.map(({ environmentId, entries, peerSync }) => {
+    if (!peerSync?.length) return { environmentId, entries };
+    const linked = new Map<EnvironmentId, PeerCopy | null>();
+    for (const status of peerSync) {
+      const id = status.environmentId;
+      if (id === environmentId) continue;
+      linked.set(id, direct.has(id) ? null : { environmentId: id, peerSync: status, entries: [] });
+    }
+    const own: AgentWorklogEntry[] = [];
+    for (const entry of entries) {
+      const copy = linked.get(entry.environmentId);
+      if (copy === undefined) own.push(entry);
+      else copy?.entries.push(entry);
+    }
+    for (const [id, copy] of linked) {
+      if (!copy) continue;
+      const current = peers.get(id);
+      const syncedAt = copy.peerSync.lastSyncedAt;
+      // Before any host completes its first pull, keep the copy with the most rows.
+      if (
+        !current ||
+        (syncedAt ?? "") > (current.peerSync.lastSyncedAt ?? "") ||
+        (syncedAt === null &&
+          current.peerSync.lastSyncedAt === null &&
+          copy.entries.length > current.entries.length)
+      ) {
+        peers.set(id, copy);
+      }
+    }
+    return { environmentId, entries: own };
+  });
+  const cached = [...peers.values()].sort((a, b) =>
+    (a.peerSync.label ?? a.environmentId).localeCompare(b.peerSync.label ?? b.environmentId),
+  );
+  return [...local, ...cached];
 }
 
 export function buildWorklogWindowRange(input: {

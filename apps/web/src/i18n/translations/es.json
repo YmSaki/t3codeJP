@@ -13951,5 +13951,11 @@
   "b6a3887f9f88accc": ["Mixto · conectado en ", ["count"], " de ", ["total"]],
   "48f84d1e9a268072": ["Mixto · sesión iniciada en ", ["count"], " de ", ["total"]],
   "e093287cf174e3bb": "Sin permiso para cambiarlo",
-  "2b2a670d42a82cb0": "Desactivado"
+  "2b2a670d42a82cb0": "Desactivado",
+  "5a8ec626bccfe69d": ["Sincronizado ", ["time"]],
+  "bc8a80b073b7c898": "Sincronizado",
+  "f88f293c0a978e27": "Esperando la primera sincronización",
+  "d60a0c245dceb7e2": ["La sincronización falló. Última sincronización ", ["time"]],
+  "cfab4492c4e1d9a2": "La sincronización falló",
+  "aaa1f56ae536be7f": "Actualiza este entorno para sincronizar su registro de trabajo"
 }

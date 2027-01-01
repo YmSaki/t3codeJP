@@ -60,6 +60,7 @@ import {
   isWorklogHistoryEmpty,
   mergeEnvironmentWorklogs,
   resolveWorklogBackfillEnvironmentIds,
+  resolveWorklogSources,
   runWorklogBackfill,
   shiftWorklogAnchorMs,
 } from "./worklog.ts";
@@ -161,7 +162,7 @@ describe("client-runtime worklog state", () => {
       ];
       for (const selected of ["env-a", "env-b"]) {
         const result = mergeEnvironmentWorklogs({
-          entriesByEnvironment: sources,
+          entriesByEnvironment: resolveWorklogSources(sources),
           mode,
           timeZone: "UTC",
           filter: { environmentIds: [EnvironmentId.make(selected)] },
@@ -348,6 +349,155 @@ describe("client-runtime worklog state", () => {
       ["wl-finished", "2026-11-22T02:00:00.000Z", 3_600_000],
     ]);
     expect(merged.blocks.find((block) => block.status === "running")?.durationMs).toBe(45 * 60_000);
+  });
+
+  it("keeps cached history under its origin and replaces it with the direct response", () => {
+    const hub = EnvironmentId.make("hub");
+    const laptop = EnvironmentId.make("laptop");
+    const entry = makeWorklogEntry({ id: WorklogEntryId.make("shared"), environmentId: laptop });
+    const cached = {
+      environmentId: hub,
+      entries: [
+        { ...entry, environmentId: hub },
+        {
+          ...entry,
+          status: "running" as const,
+          endedAt: entry.startedAt,
+          durationMs: NonNegativeInt.make(0),
+        },
+      ],
+      peerSync: [
+        {
+          environmentId: laptop,
+          state: "failed" as const,
+          lastSyncedAt: "2026-11-22T01:00:00.000Z",
+        },
+      ],
+    };
+    const direct = { environmentId: laptop, entries: [entry] };
+    for (const responses of [
+      [cached, direct],
+      [direct, cached],
+    ]) {
+      const view = mergeEnvironmentWorklogs({
+        entriesByEnvironment: resolveWorklogSources(responses),
+        timeZone: "UTC",
+      });
+      expect(view.stats.totalEntriesCount).toBe(2);
+      expect(view.entries.map((row) => row.status)).toEqual(["completed", "completed"]);
+      expect(view.blocks.map((block) => block.queriedEnvironmentId).sort()).toEqual([hub, laptop]);
+    }
+    const offline = mergeEnvironmentWorklogs({
+      entriesByEnvironment: resolveWorklogSources([cached]),
+      timeZone: "UTC",
+      filter: { environmentIds: [laptop] },
+    });
+    expect(offline.entries.map((row) => row.queriedEnvironmentId)).toEqual([laptop]);
+    expect(offline.entries[0]?.endedAt).toBe(entry.startedAt);
+  });
+
+  it("reports each cache-only peer once, by its freshest copy", () => {
+    const mac = EnvironmentId.make("env-mac");
+    const linux = EnvironmentId.make("env-linux");
+    const entry = makeWorklogEntry({ id: WorklogEntryId.make("cached"), environmentId: mac });
+    const [older, newer] = [
+      {
+        environmentId: linux,
+        entries: [
+          {
+            ...entry,
+            status: "cancelled",
+          },
+        ],
+        peerSync: [
+          {
+            environmentId: mac,
+            label: TrimmedNonEmptyString.make("Mac"),
+            state: "failed",
+            lastSyncedAt: "2026-12-06T09:00:00.000Z",
+          },
+        ],
+      },
+      {
+        environmentId: EnvironmentId.make("hub"),
+        entries: [entry],
+        peerSync: [
+          { environmentId: linux, state: "synced", lastSyncedAt: "2026-12-06T10:00:00.000Z" },
+          {
+            environmentId: mac,
+            label: TrimmedNonEmptyString.make("Mac"),
+            state: "synced",
+            lastSyncedAt: "2026-12-06T10:05:00.000Z",
+          },
+        ],
+      },
+    ] as const;
+    const running = {
+      ...older,
+      entries: [
+        {
+          ...entry,
+          status: "running" as const,
+          endedAt: entry.startedAt,
+          durationMs: NonNegativeInt.make(0),
+        },
+      ],
+    };
+    for (const responses of [
+      [older, newer],
+      [newer, older],
+      [running, newer],
+    ]) {
+      const sources = resolveWorklogSources(responses);
+      const peerSync = sources.flatMap((source) => source.peerSync ?? []);
+      expect(peerSync.map((peer) => [peer.environmentId, peer.state])).toEqual([[mac, "synced"]]);
+      const merged = mergeEnvironmentWorklogs({ entriesByEnvironment: sources, timeZone: "UTC" });
+      expect(merged.entries.map((row) => [row.queriedEnvironmentId, row.status])).toEqual([
+        [mac, "completed"],
+      ]);
+      expect(
+        mergeEnvironmentWorklogs({
+          entriesByEnvironment: sources,
+          filter: { statuses: ["running"] },
+          timeZone: "UTC",
+        }).entries,
+      ).toEqual([]);
+    }
+    const other = makeWorklogEntry({ id: WorklogEntryId.make("next-page"), environmentId: mac });
+    const complete = { ...newer, entries: [entry, other] };
+    const interrupted = {
+      ...older,
+      peerSync: [{ ...older.peerSync[0], lastSyncedAt: null }],
+    };
+    for (const responses of [
+      [complete, interrupted],
+      [interrupted, complete],
+    ]) {
+      const cached = resolveWorklogSources(responses).find(
+        (source) => source.environmentId === mac,
+      );
+      expect(cached?.peerSync).toEqual(newer.peerSync[1]);
+      expect(cached?.entries).toEqual([entry, other]);
+    }
+    const noPage = { ...interrupted, environmentId: newer.environmentId, entries: [] };
+    for (const responses of [
+      [noPage, interrupted],
+      [interrupted, noPage],
+    ]) {
+      const cached = resolveWorklogSources(responses).find(
+        (source) => source.environmentId === mac,
+      );
+      expect(cached?.entries).toEqual(interrupted.entries);
+    }
+    const offline = {
+      ...newer,
+      entries: [],
+      peerSync: [{ ...newer.peerSync[1], state: "failed" as const }],
+    };
+    const offlineSources = resolveWorklogSources([older, offline]);
+    expect(offlineSources.find((source) => source.environmentId === mac)?.entries).toEqual([]);
+    const empty = resolveWorklogSources([older, { ...newer, entries: [] }]);
+    expect(empty.find((source) => source.environmentId === mac)?.entries).toEqual([]);
   });
 
   it("builds deterministic week/day windows and shifts anchor timestamps", () => {
