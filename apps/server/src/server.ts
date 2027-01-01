@@ -147,6 +147,7 @@ import * as ServerBrowser from "./preview/ServerBrowser.ts";
 import * as PreviewAgentActivity from "./preview/PreviewAgentActivity.ts";
 import * as DesktopComputerChannel from "./computerUse/DesktopComputerChannel.ts";
 import * as DesktopBrowserChannel from "./preview/DesktopBrowserChannel.ts";
+import * as ChromeExtensionChannel from "./preview/ChromeExtensionChannel.ts";
 import * as ServerBrowserStream from "./preview/ServerBrowserStream.ts";
 import * as PreviewBrowser from "./preview/PreviewBrowser.ts";
 import * as ProcessRunner from "./processRunner.ts";
@@ -1177,6 +1178,7 @@ const layerMakeRoutes = Layer.mergeAll(
     RepoMonitorWebhookRoute.layer,
     DeviceHubProxy.layer,
     ServerBrowserStream.routeLayer,
+    ChromeExtensionChannel.routeLayer,
     PreviewTunnel.routeLayer,
     ServerHttp.layerStaticAndDevRoute,
     Ws.layer,
@@ -1260,6 +1262,7 @@ const layerMakeRoutes = Layer.mergeAll(
         Layer.provide(Layer.merge(DesktopBrowserChannel.layer, PreviewAgentActivity.layer)),
       ),
     ),
+    Layer.provide(ChromeExtensionChannel.layer),
     Layer.provide(PreviewBrowser.layer),
     Layer.provide(layerPeerStack),
     Layer.provide(layerWebPush),

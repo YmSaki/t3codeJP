@@ -186,6 +186,19 @@ function resolveClientIpAddress(request: HttpServerRequest.HttpServerRequest): s
   return forwarded && NodeNet.isIP(forwarded) !== 0 ? forwarded : peer;
 }
 
+export function isDirectLoopbackPeer(request: HttpServerRequest.HttpServerRequest): boolean {
+  const peer = readRemoteAddressFromSource(request.source);
+  return (
+    peer !== undefined &&
+    isLoopbackIpAddress(peer) &&
+    !isForwarded(request) &&
+    request.headers["cf-ray"] === undefined &&
+    request.headers["x-real-ip"] === undefined &&
+    request.headers["x-forwarded-host"] === undefined &&
+    request.headers["x-forwarded-proto"] === undefined
+  );
+}
+
 function isForwarded(request: HttpServerRequest.HttpServerRequest): boolean {
   return (
     request.headers["x-forwarded-for"] !== undefined || request.headers["forwarded"] !== undefined

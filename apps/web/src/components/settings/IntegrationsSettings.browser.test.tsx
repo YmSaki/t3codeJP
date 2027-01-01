@@ -134,6 +134,8 @@ it.each([
     { router: "/settings/browser" },
   );
 
+  // A protocol-2 server without extension support cannot redeem a connection code.
+  await expect.element(screen.getByText("Google Chrome", { exact: true })).not.toBeInTheDocument();
   for (const name of ["Search engine", "Open links in"]) {
     expect(isInert(screen.getByRole("combobox", { name }).element())).toBe(true);
   }

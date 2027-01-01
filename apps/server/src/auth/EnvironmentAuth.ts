@@ -2,6 +2,7 @@ import { PRODUCT_NAME } from "@t3tools/shared/productIdentity";
 import {
   AuthAccessTokenType,
   AuthAccessWriteScope,
+  AuthPreviewOperateScope,
   AuthMcpClientAccess,
   AuthOrchestrationOperateScope,
   AuthAdministrativeClientScopes,
@@ -62,9 +63,26 @@ import * as ManagedLimits from "../policy/managedLimits.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import {
   MCP_APPROVAL_SUBJECT_PREFIX,
+  CHROME_EXTENSION_SUBJECT,
   PEER_LINK_PAIRING_SUBJECT_PREFIX,
 } from "../persistence/AuthPairingLinks.ts";
 import { requestUrl } from "../requestUrl.ts";
+import {
+  CHROME_EXTENSION_PAIRING_LABEL,
+  CHROME_EXTENSION_ROUTE,
+  isChromeExtensionServer,
+} from "@t3tools/contracts/chromeExtensionProtocol";
+import { isDirectLoopbackPeer } from "./utils.ts";
+
+function isLocalExtensionRequest(request: HttpServerRequest.HttpServerRequest, path?: string) {
+  const url = requestUrl(request);
+  return (
+    isDirectLoopbackPeer(request) &&
+    Option.isSome(url) &&
+    isChromeExtensionServer(url.value) &&
+    (path === undefined || url.value.pathname === path)
+  );
+}
 
 const DEFAULT_SESSION_SUBJECT = "cli-issued-session";
 export const INTERNAL_ADMINISTRATIVE_BOOTSTRAP_SUBJECT = "administrative-bootstrap";
@@ -545,6 +563,7 @@ export class EnvironmentAuth extends Context.Service<
       requestedScopes: ReadonlyArray<AuthEnvironmentScope> | undefined,
       requestMetadata: AuthClientMetadata,
       input?: {
+        readonly request?: HttpServerRequest.HttpServerRequest;
         readonly proofKeyThumbprint?: string;
         readonly consumeProof?: Effect.Effect<
           void,
@@ -626,6 +645,7 @@ export class EnvironmentAuth extends Context.Service<
         proofKeyThumbprint: string | undefined,
         /** Re-checked inside `connectTrustLock` so a revoked caller cannot leave a live link. */
         callerSessionId: AuthSessionId,
+        request?: HttpServerRequest.HttpServerRequest,
       ): Effect.Effect<
         AuthPairingCredentialResult,
         | ServerAuthInvalidCredentialError
@@ -965,6 +985,16 @@ export const make = Effect.gen(function* () {
     }
     return authenticateToken(credential.token).pipe(
       Effect.flatMap((session) => {
+        if (
+          session.subject === CHROME_EXTENSION_SUBJECT &&
+          !isLocalExtensionRequest(request, "/api/auth/websocket-ticket/media")
+        ) {
+          return Effect.fail(
+            new ServerAuthInvalidCredentialError({
+              diagnostic: "Extension sessions only issue local media tickets.",
+            }),
+          );
+        }
         if (session.proofKeyThumbprint) {
           if (!dpopToken || dpopToken !== credential.token) {
             return Effect.fail(
@@ -1207,6 +1237,11 @@ export const make = Effect.gen(function* () {
       const exchangeSince = (revocationsAtStart: number) =>
         resolveBootstrapGrant(credential, {
           ...input,
+          ...(input?.request &&
+          isLocalExtensionRequest(input.request) &&
+          ManagedLimits.allowsAuthPolicy(managedPolicy, "loopback-browser")
+            ? { allowedSubject: CHROME_EXTENSION_SUBJECT }
+            : {}),
           requestMetadata,
           ...(requestedScopes !== undefined ? { requestedScopes } : {}),
         }).pipe(
@@ -1515,7 +1550,32 @@ export const make = Effect.gen(function* () {
     input?: AuthCreatePairingCredentialInput,
     proofKeyThumbprint?: string,
     callerSessionId?: AuthSessionId,
+    request?: HttpServerRequest.HttpServerRequest,
   ) {
+    if (input?.purpose === "chrome-extension") {
+      if (
+        !callerSessionId ||
+        !request ||
+        !isLocalExtensionRequest(request) ||
+        !ManagedLimits.allowsAuthPolicy(managedPolicy, "loopback-browser")
+      ) {
+        return yield* new ServerAuthInvalidCredentialError({
+          diagnostic: "Chrome pairing requires an allowed local browser.",
+        });
+      }
+      return yield* sessions.verifyActive(callerSessionId).pipe(
+        mapSessionVerificationErrors,
+        Effect.andThen(
+          issuePairingLink({
+            subject: CHROME_EXTENSION_SUBJECT,
+            scopes: [AuthPreviewOperateScope],
+            label: CHROME_EXTENSION_PAIRING_LABEL,
+          }),
+        ),
+        Effect.map(toPairingCredential),
+        connectTrustLock.withPermits(1),
+      );
+    }
     const issued = yield* createPairingLink({
       ...(callerSessionId !== undefined ? { callerSessionId } : {}),
       ...(proofKeyThumbprint ? { proofKeyThumbprint } : {}),
@@ -1683,6 +1743,14 @@ export const make = Effect.gen(function* () {
           const session = yield* sessions
             .verifyWebSocketToken(websocketTicket)
             .pipe(mapSessionVerificationErrors, Effect.flatMap(rejectMcpClientAudience));
+          if (
+            session.subject === CHROME_EXTENSION_SUBJECT &&
+            !isLocalExtensionRequest(request, CHROME_EXTENSION_ROUTE)
+          ) {
+            return yield* new ServerAuthInvalidCredentialError({
+              diagnostic: "Extension tickets only open the local extension channel.",
+            });
+          }
           if (session.audience !== undefined && session.audience !== use) {
             return yield* new ServerAuthInvalidCredentialError({
               diagnostic: `WebSocket ticket was issued for the ${session.audience} route.`,
@@ -1922,6 +1990,8 @@ const revokePairedClientsThePolicyDisallows = Effect.fn(
 ) {
   const remoteAllowed = ManagedLimits.allowsRemoteClients(policy);
   const disallowed = new Set<string>();
+  if (!ManagedLimits.allowsAuthPolicy(policy, "loopback-browser"))
+    disallowed.add(CHROME_EXTENSION_SUBJECT);
   if (!remoteAllowed) disallowed.add(LINK_PAIRED_SUBJECTS.link);
   if (!ManagedLimits.allowsConnect(policy)) disallowed.add(LINK_PAIRED_SUBJECTS.connect);
   if (disallowed.size === 0) return;
