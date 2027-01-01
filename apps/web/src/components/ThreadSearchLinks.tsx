@@ -181,7 +181,12 @@ function SearchLinks({ thread, query, onOpen }: Parameters<typeof ThreadSearchLi
   return (
     <div className="flex flex-wrap gap-x-3 gap-y-0.5 px-2.5 pb-1.5 text-xs leading-4 text-muted-foreground">
       {preview(issues, findNamedThreadIssue(normalized, issues), expanded).map((link) => (
-        <IssueLink key={threadIssueKeyOf(link)} threadRef={ref} link={link} onOpen={onOpen} />
+        <IssueLink
+          key={`${threadIssueKeyOf(link)}\u0000${link.key}`}
+          threadRef={ref}
+          link={link}
+          onOpen={onOpen}
+        />
       ))}
       {preview(prs, findNamedThreadPullRequest(normalized, prs), expanded).map(({ link }) => (
         <PullRequestLink
@@ -189,7 +194,11 @@ function SearchLinks({ thread, query, onOpen }: Parameters<typeof ThreadSearchLi
           thread={thread}
           link={link}
           onOpen={(event, url) => {
-            if (openPr(event, url, ref)) onOpen();
+            const anchor = event.currentTarget;
+            const onPreviewOpened = () => {
+              if (anchor.isConnected) onOpen();
+            };
+            if (openPr(event, url, ref, onPreviewOpened)) onOpen();
           }}
         />
       ))}

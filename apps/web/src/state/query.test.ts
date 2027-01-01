@@ -1,3 +1,4 @@
+import * as Option from "effect/Option";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import * as AtomRegistry from "effect/reactivity/AtomRegistry";
@@ -28,6 +29,22 @@ describe("environmentQueryDataAtom", () => {
     expect(load).not.toHaveBeenCalled();
     registry.get(cache);
     expect(peekEnvironmentQueryData(registry, query)).toBe("cached");
+    const summary = Atom.make<AsyncResult.AsyncResult<string | null, string>>(
+      AsyncResult.initial(),
+    );
+    const denied = Atom.make(
+      AsyncResult.fail("denied", {
+        previousSuccess: Option.some(AsyncResult.success("restricted")),
+      }),
+    );
+    registry.get(denied);
+    expect(peekEnvironmentQueryData(registry, denied)).toBeNull();
+    expect(peekEnvironmentQueryData(registry, summary, query)).toBe("cached");
+    expect(registry.getNodes().has(summary)).toBe(false);
+    registry.set(summary, AsyncResult.success(null));
+    expect(peekEnvironmentQueryData(registry, summary, query)).toBeNull();
+    registry.set(summary, registry.get(denied));
+    expect(peekEnvironmentQueryData(registry, summary, query)).toBeNull();
     expect(refresh).not.toHaveBeenCalled();
     registry.dispose();
   });

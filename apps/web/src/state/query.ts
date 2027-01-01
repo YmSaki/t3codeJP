@@ -104,12 +104,17 @@ export function useEnvironmentQueryData<A, E>(
 export function peekEnvironmentQueryData<A, E>(
   registry: AtomRegistry.AtomRegistry,
   query: Atom.Atom<AsyncResult.AsyncResult<A, E>>,
+  fallback?: Atom.Atom<AsyncResult.AsyncResult<A, E>>,
 ): A | null {
   const nodes = registry.getNodes();
   const held = (nodes.get(query) ?? nodes.get(query.initialValueTarget ?? query))?.valueOption() as
     | Option.Option<AsyncResult.AsyncResult<A, E>>
     | undefined;
-  return held && Option.isSome(held) ? AsyncResult.getOrElse(held.value, () => null) : null;
+  if (!held || Option.isNone(held) || AsyncResult.isInitial(held.value)) {
+    return fallback ? peekEnvironmentQueryData(registry, fallback) : null;
+  }
+  // Failure and a successful null both supersede older detail, including after access is revoked.
+  return AsyncResult.isSuccess(held.value) ? held.value.value : null;
 }
 
 type QueryResultAtom = Atom.Atom<AsyncResult.AsyncResult<unknown, unknown>>;

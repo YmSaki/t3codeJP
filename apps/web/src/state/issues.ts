@@ -38,12 +38,11 @@ function useLinkedIssueReadMode(environmentId: EnvironmentId, enabled: boolean) 
 export function useCachedLinkedIssue(environmentId: EnvironmentId, link: ThreadIssueLink) {
   const registry = useContext(RegistryContext);
   const mode = useLinkedIssueReadMode(environmentId, true);
-  const read = (kind: "summary" | "detail") =>
-    peekEnvironmentQueryData(registry, issueEnvironment.linked(environmentId, link, kind));
-  return {
-    supported: mode !== null,
-    issue: mode === null ? null : (read(mode) ?? (mode === "summary" ? read("detail") : null)),
-  };
+  if (mode === null) return { supported: false, issue: null };
+  const query = issueEnvironment.linked(environmentId, link, mode);
+  const detail =
+    mode === "summary" ? issueEnvironment.linked(environmentId, link, "detail") : undefined;
+  return { supported: true, issue: peekEnvironmentQueryData(registry, query, detail) };
 }
 
 export function useLinkedIssueDetail(

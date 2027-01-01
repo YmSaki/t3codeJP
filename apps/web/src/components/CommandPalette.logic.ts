@@ -510,8 +510,9 @@ export function buildThreadActionItems<TThread extends BuildThreadActionItemsThr
 
   return visibleThreads.map((thread) => {
     const project = input.projectByKey.get(`${thread.environmentId}:${thread.projectId}`);
-    const projectTitle = input.projectTitleOf?.(thread, project?.title ?? null) ?? project?.title;
-    const searchableProjectTitle = project?.isScratch ? null : projectTitle;
+    const workspaceTitle = project?.isScratch ? null : (project?.title ?? null);
+    const searchableProjectTitle = input.projectTitleOf?.(thread, workspaceTitle) ?? workspaceTitle;
+    const projectTitle = searchableProjectTitle ?? project?.title;
     const descriptionParts: string[] = [];
 
     if (projectTitle) {

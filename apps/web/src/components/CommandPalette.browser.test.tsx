@@ -2,9 +2,16 @@ import "~/index.css";
 import { type DesktopWindowCaptureBridge } from "@t3tools/contracts/desktopWindowCapture";
 import { isCommandPaletteOpen } from "../commandPaletteBus";
 import { WindowSharingStatusHost } from "./desktop/WindowSharingStatus";
+import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
+import { __setClientSettingsForTests, getClientSettings } from "../hooks/useSettings";
+import { canOpenLinksInApp } from "../browser/browserLinkTarget";
+import { openUrlInPreview } from "../browser/openFileInPreview";
+import { useOpenInSystemBrowser } from "../browser/useOpenInSystemBrowser";
 import { RegistryContext } from "@effect/atom-react";
 import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
+import { metaProjectEnvironment } from "../state/metaProjects";
+import { primaryEnvironmentIdAtom } from "../state/primaryEnvironment";
 import { issueEnvironment } from "../state/issues";
 import { environmentPresentations } from "../state/presentation";
 import { selectActiveRightPanelSurface, useRightPanelStore } from "../rightPanelStore";
@@ -32,6 +39,9 @@ const entities = vi.hoisted(() => ({
   preloadThreadPullRequestsPanel: vi.fn(),
 }));
 vi.mock("./CommandPalette.logic", { spy: true });
+vi.mock("../browser/browserLinkTarget", { spy: true });
+vi.mock("../browser/openFileInPreview", { spy: true });
+vi.mock("../browser/useOpenInSystemBrowser", { spy: true });
 vi.mock("./chat/rightPanelSurfacePreload", async (original) => ({
   ...(await original<typeof import("./chat/rightPanelSurfacePreload")>()),
   preloadThreadPullRequestsPanel: entities.preloadThreadPullRequestsPanel,
@@ -178,6 +188,57 @@ describe("CommandPalette open intents", () => {
     await expect.element(page.getByRole("button", { name: "Stop sharing" })).toBeVisible();
   });
 
+  it("finds a scratch thread by direct project membership but not by its workspace placeholder", async () => {
+    const project = { ...makeProject("No project"), isScratch: true as const };
+    const environmentId = project.environmentId;
+    const thread = makeThreadFixture({
+      id: ThreadId.make("release-pm"),
+      title: "Release planning",
+      environmentId,
+      projectId: project.id,
+    });
+    setup({ projects: [project], threads: [thread] });
+    using _primary = vi.spyOn(primaryEnvironmentIdAtom, "read").mockReturnValue(environmentId);
+    const tree = metaProjectEnvironment.tree({ environmentId, input: {} });
+    const registry = AtomRegistry.make({
+      initialValues: [
+        [
+          tree,
+          AsyncResult.success({
+            metaProjects: [
+              {
+                title: "Orchid",
+                repositories: [],
+                crossCuttingThreads: [],
+                pmThreads: [{ environmentId, threadId: thread.id, missing: false }],
+              },
+            ],
+          }),
+          { skipInitialRun: true },
+        ],
+      ],
+    });
+    using cleanup = new DisposableStack();
+    cleanup.defer(() => registry.dispose());
+    cleanup.defer(registry.mount(tree.initialValueTarget ?? tree));
+    await using screen = await render(
+      <RegistryContext value={registry}>
+        <CommandPalette>{null}</CommandPalette>
+      </RegistryContext>,
+    );
+    openCommandPalette({ query: "Orchid" });
+    const row = page.getByRole("option", { name: /Release planning/ });
+    await expect.element(row).toBeVisible();
+    const input = page.getByRole("combobox");
+    await input.fill("No project");
+    await expect.element(row).not.toBeInTheDocument();
+    await input.fill("Orchid");
+    await userEvent.click(row);
+    await vi.waitFor(() =>
+      expect(screen.router?.state.location.pathname).toBe("/local/release-pm"),
+    );
+  });
+
   it("keeps same-number links with their own project and thread in search", async () => {
     const projects = [makeProject("Atlas"), makeProject("Beacon")];
     const threads = projects.map((project, index) => {
@@ -288,6 +349,50 @@ describe("CommandPalette open intents", () => {
     });
     await vi.waitFor(() => expect(screen.router?.state.location.pathname).toBe("/local/task-1"));
   });
+
+  it.each(["app", "system"] as const)(
+    "follows the PR in the %s browser when the dedicated panel is off",
+    async (browserLinkTarget) => {
+      setupThreadWithLinkedPullRequest();
+      entities.activeThread = null;
+      const previous = getClientSettings();
+      using cleanup = new DisposableStack();
+      cleanup.defer(() => __setClientSettingsForTests(previous));
+      __setClientSettingsForTests({
+        ...DEFAULT_CLIENT_SETTINGS,
+        pullRequestLinksOpenInApp: false,
+        browserLinkTarget,
+      });
+      using _allowed = vi.mocked(canOpenLinksInApp).mockReturnValue(true);
+      using preview = vi.mocked(openUrlInPreview).mockResolvedValue(AsyncResult.success(undefined));
+      const external = vi.fn(async () => {});
+      using _system = vi.mocked(useOpenInSystemBrowser).mockReturnValue(external);
+      await using screen = await render(<CommandPalette>{null}</CommandPalette>);
+      const original = screen.router?.state.location.pathname;
+      const thread = entities.threads[0]!;
+      const url = thread.pullRequests![0]!.url;
+      openCommandPalette({ query: "#1" });
+      const link = page.getByRole("link", { name: /acme\/app.*#1/ });
+      await expect.element(link).toBeVisible();
+      await userEvent.click(link);
+      if (browserLinkTarget === "system") {
+        await vi.waitFor(() => expect(external).toHaveBeenCalledWith(url));
+        expect(screen.router?.state.location.pathname).toBe(original);
+        return;
+      }
+      await vi.waitFor(() =>
+        expect(preview).toHaveBeenCalledWith(
+          expect.objectContaining({
+            threadRef: { environmentId: thread.environmentId, threadId: thread.id },
+            url,
+          }),
+        ),
+      );
+      await vi.waitFor(() =>
+        expect(screen.router?.state.location.pathname).toBe("/local/" + thread.id),
+      );
+    },
+  );
 
   it("updates a retained thread's PR number as the query changes and opens the selected environment", async () => {
     setup({

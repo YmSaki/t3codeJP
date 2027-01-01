@@ -24,6 +24,7 @@ export function useOpenLink(threadRef: ScopedThreadRef | null | undefined): (
   options?: {
     readonly event?: ResolveLinkTargetInput["event"];
     readonly threadRef?: ScopedThreadRef | undefined;
+    readonly onPreviewOpened?: (() => void) | undefined;
   },
 ) => Promise<void> {
   const openPreview = useAtomCommand(previewEnvironment.open, { reportFailure: false });
@@ -41,6 +42,7 @@ export function useOpenLink(threadRef: ScopedThreadRef | null | undefined): (
       if (isAtomCommandInterrupted(result)) return;
       if (result._tag === "Success") {
         recordVisitForThread(targetThreadRef, url);
+        options.onPreviewOpened?.();
         return;
       }
       const failure = squashAtomCommandFailure(result);
