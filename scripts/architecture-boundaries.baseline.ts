@@ -22,7 +22,6 @@ export const PACKAGE_EDGE_BASELINE: ReadonlyArray<{
 }> = [];
 
 const MARKETING = "Upstream marketing site content; the fork has no site of its own yet.";
-const HOSTED = "Upstream hosted web app, relay, or sign-in endpoint (fork isolation).";
 const REPOSITORY = "Points at the upstream repository, its docs, or its releases (fork isolation).";
 const BRAND = "Upstream domain used as product identity text or a default identifier.";
 
@@ -163,12 +162,6 @@ export const UPSTREAM_REFERENCE_BASELINE: ReadonlyArray<{
     refs: { "app.t3.codes": 1 },
     reason: MARKETING,
     tracking: ["#137"],
-  },
-  {
-    file: "apps/server/src/policy/policyTemplates.ts",
-    refs: { "app.t3.codes": 1 },
-    reason: HOSTED,
-    tracking: ["#49"],
   },
   {
     file: "apps/server/src/push/WebPushStore.ts",
