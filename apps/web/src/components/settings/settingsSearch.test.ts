@@ -169,6 +169,9 @@ describe("searchSettings", () => {
     for (const query of ["unarchive project", "unarchive workspace"]) {
       expect(searchSettings(query)[0]?.id).toBe("project-overview");
     }
+    for (const query of ["project actions", "workspace actions"]) {
+      expect(searchSettings(query).map((item) => item.id)).toContain("project-actions");
+    }
     expect(searchSettings("thè\u{1ab0}mes")[0]?.id).toBe("theme");
     const localeLowerCase = vi.spyOn(String.prototype, "toLocaleLowerCase").mockReturnValue("gıt");
     try {
