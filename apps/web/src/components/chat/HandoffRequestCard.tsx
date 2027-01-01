@@ -251,7 +251,7 @@ function PendingHandoffRequest(props: {
         {project.picker}
         {needsProject && project.picker === null && project.clone === undefined ? (
           <p className="px-1 text-xs text-muted-foreground">
-            {chosen?.reason ?? gt`No project is available on this machine.`}
+            {chosen?.reason ?? gt`No workspace is available on this machine.`}
           </p>
         ) : null}
         {(error ?? targets.error) !== null ? (
@@ -277,7 +277,7 @@ function PendingHandoffRequest(props: {
             }}
           >
             {project.clone ? (
-              gt`Add project and move`
+              gt`Add workspace and move`
             ) : toLink === undefined ? (
               <T>Move</T>
             ) : (

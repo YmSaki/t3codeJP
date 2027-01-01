@@ -4697,7 +4697,7 @@ export default function ChatView(props: ChatViewProps) {
                                   !canOperateThread
                                     ? gt`This connection cannot change threads.`
                                     : ((missingWorkspace && !queuedRunEdit.isEditing
-                                        ? gt`Workspace folder missing`
+                                        ? gt`Working folder missing`
                                         : null) ??
                                       threadHandoffSendBlockReason(activeThreadShell, messages) ??
                                       (isEnvironmentChanging

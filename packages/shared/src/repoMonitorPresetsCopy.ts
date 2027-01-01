@@ -30,7 +30,7 @@ export function repoMonitorPresetDescription(preset: PresetCopy, resolve: M = mS
     case "pr_review_comment_autofix":
       return resolve(
         msg(
-          "Launches a thread in the project folder to review each new pull request comment and make the fix.",
+          "Launches a thread in the workspace folder to review each new pull request comment and make the fix.",
         ),
       );
     case "new_issue_notify_pm":

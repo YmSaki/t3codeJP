@@ -18,7 +18,7 @@ run these commands on the machine that will host T3 Code:
 | Restart                               | `t3 service restart`   |
 | Stop and remove from startup          | `t3 service uninstall` |
 
-Uninstalling the service leaves your projects, threads, and settings intact.
+Uninstalling the service leaves your workspaces, threads, and settings intact.
 Running `t3 service install` again repairs a service that `t3 service status`
 reports as broken.
 
@@ -38,7 +38,7 @@ updates, so the installer and `t3 update` ask for confirmation before
 installing one.
 
 `t3 uninstall` removes the background service, the `t3` launcher, and the
-downloaded versions after showing you the list and asking once. Your projects,
+downloaded versions after showing you the list and asking once. Your workspaces,
 threads, and settings under `~/.t3codejp/userdata` are kept, along with `service.env`
 under T3 home. Pass `--yes` from a script.
 
@@ -46,7 +46,7 @@ under T3 home. Pass `--yes` from a script.
 
 Only one server can use a T3 home at a time. If the service is already running when you open the desktop app, choose **Turn off and open**. This turns off **Settings → Environments → Local environment** and leaves the service running.
 
-If your projects don't appear, sign in to T3 Connect, or run `t3 pair` and add the link in **Settings → Environments**. To go back to the app's own server, run `t3 service uninstall`, then turn **Local environment** back on.
+If your workspaces don't appear, sign in to T3 Connect, or run `t3 pair` and add the link in **Settings → Environments**. To go back to the app's own server, run `t3 service uninstall`, then turn **Local environment** back on.
 
 ## Local network access
 
@@ -230,6 +230,6 @@ If you upgraded from a version before 0.1.0, its database (`state.sqlite`) is
 still kept next to the current one so you can roll back. `t3 doctor` offers to
 delete it, but never selects that repair for you and `--fix` skips it: once it
 is gone, a version before 0.1.0 starts with no threads or settings. It does
-not offer to delete it while any project or thread you have not deleted is
+not offer to delete it while any workspace or thread you have not deleted is
 missing from the current database, so the old file stays available for
 recovery.

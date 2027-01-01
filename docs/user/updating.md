@@ -83,7 +83,7 @@ checks.
 ## Before you update
 
 Server updates restart the connection and can interrupt active agents and
-terminal commands. Saved threads, settings, and project files remain.
+terminal commands. Saved threads, settings, and workspace files remain.
 
 Before an upgrade or a track switch, keep the exact installer or archive for
 the version that works. Quit the desktop app and stop the server before
@@ -91,7 +91,7 @@ copying its full T3 home directory to a separate location. The default is
 `~/.t3codejp`. If you configured `T3CODE_HOME` or `--base-dir`, back up that
 directory instead. For a background service, `t3 service uninstall` stops it
 and preserves its data. Run `t3 service install` when you are ready to start it
-again. Use the same home for both commands. Back up project repositories
+again. Use the same home for both commands. Back up workspace repositories
 separately if they contain work you need.
 
 **Settings → Maintenance → Continue threads after restarts** is on by default.

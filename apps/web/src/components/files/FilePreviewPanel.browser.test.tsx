@@ -155,7 +155,7 @@ vi.mock(import("./FileBrowserPanel"), () => ({
       </button>
       {onRefreshSelectedFile ? (
         <button type="button" onClick={onRefreshSelectedFile}>
-          Refresh workspace files
+          Refresh files in the working folder
         </button>
       ) : null}
       <button type="button" role="treeitem" data-item-path="src/">
@@ -965,7 +965,9 @@ describe("workspace image previews", () => {
     await screen.rerender(filePreview("diagram.png", "mutation-2"));
     expect(image(), "an unchanged image was remounted").toBe(loaded);
 
-    await userEvent.click(screen.getByRole("button", { name: "Refresh workspace files" }));
+    await userEvent.click(
+      screen.getByRole("button", { name: "Refresh files in the working folder" }),
+    );
     await vi.waitFor(() => expect(image()).not.toBe(loaded));
   });
 });
@@ -1034,7 +1036,9 @@ describe("workspace browser preview refresh", () => {
       screen.container.querySelector('iframe:not([aria-hidden="true"])')?.getAttribute("src");
     await vi.waitFor(() => expect(shownIframeSrc()?.startsWith(v1Url)).toBe(true));
 
-    await userEvent.click(screen.getByRole("button", { name: "Refresh workspace files" }));
+    await userEvent.click(
+      screen.getByRole("button", { name: "Refresh files in the working folder" }),
+    );
 
     await vi.waitFor(() => expect(shownIframeSrc()?.startsWith(v2Url)).toBe(true));
     expect(seenRevisions.at(-1)).not.toBe(workspaceMutationId);

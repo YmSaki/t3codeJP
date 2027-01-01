@@ -90,7 +90,7 @@ export const siblingServers = (settings: ServerSettings | null, mode: McpServerF
     : (settings?.mcpServers ?? {});
 
 export const EVERY_AGENT_NOTE = msg("Every agent in this environment gets it.");
-export const PROJECT_AGENTS_NOTE = msg("Only agents working in this project get it.");
+export const PROJECT_AGENTS_NOTE = msg("Only agents working in this workspace get it.");
 
 export function initialDraft(
   mode: McpServerFormMode,

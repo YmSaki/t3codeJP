@@ -17,7 +17,7 @@ test(
 
     await screen.getByRole("button", "New chat").tap({ timeout: 120_000 });
     const composer = screen.getByRole("textbox", "Ask anything");
-    const projectSearch = screen.getByRole("textbox", "Search projects");
+    const projectSearch = screen.getByRole("textbox", "Search workspaces");
     // The project list slides over the draft, which names its project too.
     await projectSearch.waitFor();
     await composer.waitFor({ state: "hidden" });

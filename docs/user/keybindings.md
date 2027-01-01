@@ -19,7 +19,7 @@ To free a default shortcut, choose **Unassign** from its row menu (**Reset to de
 | Pick host / environment     | `mod+shift+h`   | Bind **Composer: Cycle Host** to step without a menu.                                                                                    |
 | Pick effort                 | `mod+shift+e`   | Use `ctrl+shift+,` to decrease effort or `ctrl+shift+.` to increase it without opening the picker. Use Control on Mac too.               |
 | Pick permissions            | `mod+shift+a`   |                                                                                                                                          |
-| Pick workspace mode         | `mod+shift+x`   | `mod+shift+l` reuses the previous worktree directly.                                                                                     |
+| Pick working folder         | `mod+shift+x`   | `mod+shift+l` reuses the previous worktree directly.                                                                                     |
 | Pick Git branch             | `mod+shift+g`   |                                                                                                                                          |
 
 Configure whether `Enter` sends or requires `mod+Enter` in **Settings → Chat → Send shortcut** (`Shift+Enter` always inserts a newline).
@@ -60,7 +60,7 @@ New default bindings are added on startup without overwriting customized command
 
 ### Rule shape and key syntax
 
-Each rule requires `key` and `command`, plus an optional `when` condition. Project scripts use `script.{id}.run` (e.g. `script.test.run`).
+Each rule requires `key` and `command`, plus an optional `when` condition. Workspace scripts use `script.{id}.run` (e.g. `script.test.run`).
 
 Join modifiers and keys with `+` (`mod`, `cmd`/`meta`, `ctrl`/`control`, `alt`/`option`, `shift`).
 
@@ -92,7 +92,7 @@ The last matching rule in `keybindings.json` wins, even across different command
 - `navigation.back` (`mod+[`) / `navigation.forward` (`mod+]`): Moves through visited pages.
 - On desktop, `Ctrl+Tab` (`thread.next`) and `Ctrl+Shift+Tab` (`thread.previous`) cycle through the sidebar in the same order as `mod+1` through `mod+9`. Browsers reserve these shortcuts for tabs.
 - To switch by visit history, assign shortcuts to `thread.recent.next` and `thread.recent.previous` in **Settings → Keybindings**. With a Ctrl shortcut, hold Ctrl to see the list, press Tab to move, then release Ctrl to open the selected thread. Press Escape to cancel.
-- `chat.new` / `chat.newLocal` / `chat.newWithoutProject` (`mod+alt+n`): Start new threads using your [new-thread defaults](./thread-sidebar.md#start-a-thread) or [without a project](./thread-sidebar.md#start-without-a-project).
+- `chat.new` / `chat.newLocal` / `chat.newWithoutProject` (`mod+alt+n`): Start new threads using your [new-thread defaults](./thread-sidebar.md#start-a-thread) or [without a workspace](./thread-sidebar.md#start-without-a-workspace).
 
 ## Reserved and platform shortcuts
 

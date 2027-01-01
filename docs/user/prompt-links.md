@@ -8,7 +8,7 @@ Links **never** auto-send or change your permission mode, branch, or worktree. T
 
 Copying prompt links requires a configured hosted T3CodeJP web app. Replace `https://your-host.example` below with the address of your own deployment. The link includes your draft, so share it only with people you trust.
 
-- **From the composer**: Open the command palette and choose **Copy prompt link** (or **Copy prompt link with repo and model** in a project with a recognized source control host).
+- **From the composer**: Open the command palette and choose **Copy prompt link** (or **Copy prompt link with repo and model** in a workspace with a recognized source control host).
 - **From a sent message**: Click **Copy prompt link**.
 - **By hand** (URL-encode the prompt, e.g. with `encodeURIComponent`):
 
@@ -28,8 +28,8 @@ https://your-host.example/new?pr=owner/name/123&prompt=Fix%20the%20failing%20che
 
 ## How links open
 
-- **No `repo`**: Opens a no-project draft on your last-used machine.
-- **`repo`**: Opens in your most recent project for that repo (or offers **Clone** / **Use without project**).
+- **No `repo`**: Opens a no-workspace draft on your last-used machine.
+- **`repo`**: Opens in your most recent workspace for that repo (or offers **Clone** / **Use without workspace**).
 - **`provider` / `model`**: Applied if configured; otherwise falls back to your default with a notice.
 - **`pr`**: Opens the thread linked to that PR, or prepares a new worktree draft on the PR branch after you confirm checkout.
 - **Thread prompt link** (`https://your-host.example/<environment>/<thread>?prompt=…`): Prefills that thread's composer (asks before overwriting an existing draft).

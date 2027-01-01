@@ -399,7 +399,7 @@ export function providerModelLocks(input: {
 }) {
   const { description, policy } = input;
   const project = description.enablement.projectScoped
-    ? msg("These models apply to the whole environment. Select All projects to change them.")
+    ? msg("These models apply to the whole environment. Select All workspaces to change them.")
     : null;
   const managed = (path: string) =>
     policy !== undefined && isManagedSettingPath(policy, path)

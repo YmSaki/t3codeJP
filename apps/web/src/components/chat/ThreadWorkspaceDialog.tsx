@@ -51,7 +51,7 @@ export function MissingWorkspaceWarning({
       <Alert variant="warning" size="compact" controlAlignment="first-line">
         <FolderXIcon />
         <AlertTitle>
-          <T>Workspace folder missing</T>
+          <T>Working folder missing</T>
         </AlertTitle>
         <AlertDescription>
           <code className="break-all">{path}</code>
@@ -67,7 +67,7 @@ export function MissingWorkspaceWarning({
                     )
                   }
                 >
-                  {changeProject ? <T>Change project folder</T> : <T>Choose folder</T>}
+                  {changeProject ? <T>Change workspace folder</T> : <T>Choose folder</T>}
                 </Button>
                 {canLeaveProject ? (
                   <Button
@@ -75,7 +75,7 @@ export function MissingWorkspaceWarning({
                     variant="outline"
                     onClick={() => openThreadWorkspaceDialog(thread, "scratch")}
                   >
-                    <T>Continue without project</T>
+                    <T>Continue without workspace</T>
                   </Button>
                 ) : null}
               </>
@@ -128,13 +128,13 @@ function ContinueWithoutProjectDialog(props: {
     if (result._tag === "Failure") {
       setError(
         errorDisplayMessage(squashAtomCommandFailure(result), m) ??
-          gt`Could not change the workspace.`,
+          gt`Could not change the working folder.`,
       );
       return;
     }
     toastManager.add({
       type: "success",
-      title: gt`Thread workspace updated`,
+      title: gt`Thread working folder updated`,
     });
     onClose();
   };
@@ -149,7 +149,7 @@ function ContinueWithoutProjectDialog(props: {
       <DialogPopup showCloseButton={!pending}>
         <DialogHeader>
           <DialogTitle>
-            <T>Continue without project</T>
+            <T>Continue without workspace</T>
           </DialogTitle>
           <DialogDescription>
             <T>This thread will continue in an empty folder. Its conversation stays here.</T>

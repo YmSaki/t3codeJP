@@ -220,7 +220,7 @@ export function WorklogBlockDetail({ ref, ...props }: WorklogBlockDetailProps) {
         </div>
         <h2 className="text-sm font-semibold break-words">{target.title}</h2>
         <p className="text-xs break-words text-muted-foreground">
-          {target.projectTitle ?? target.projectId ?? gt`Unassigned project`}
+          {target.projectTitle ?? target.projectId ?? gt`Unassigned workspace`}
         </p>
       </header>
       <div className="space-y-4 px-4 pb-4">
@@ -508,7 +508,7 @@ export function WorklogStatsDialog(props: WorklogStatsDialogProps) {
         <DialogHeader>
           <DialogTitle>{gt`Worklog Statistics`}</DialogTitle>
           <DialogDescription>
-            {gt`Parallel agent runtime, concurrency, cost, and project distribution for this range.`}
+            {gt`Parallel agent runtime, concurrency, cost, and workspace distribution for this range.`}
           </DialogDescription>
         </DialogHeader>
 
@@ -596,9 +596,9 @@ export function WorklogStatsDialog(props: WorklogStatsDialogProps) {
             </div>
 
             <div className="space-y-2">
-              <h3 className="text-sm font-medium">{gt`Top Projects`}</h3>
+              <h3 className="text-sm font-medium">{gt`Top Workspaces`}</h3>
               {stats.topProjects.length === 0 ? (
-                <p className="text-xs text-muted-foreground">{gt`No projects.`}</p>
+                <p className="text-xs text-muted-foreground">{gt`No workspaces.`}</p>
               ) : (
                 <div className="space-y-1.5">
                   {stats.topProjects.slice(0, 6).map((project) => (

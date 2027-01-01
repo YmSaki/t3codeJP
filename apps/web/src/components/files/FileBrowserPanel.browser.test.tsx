@@ -215,7 +215,7 @@ describe("FileBrowserPanel", () => {
         workspaceMutationId={null}
       />,
     );
-    const refresh = page.getByRole("button", { name: "Refresh workspace files" });
+    const refresh = page.getByRole("button", { name: "Refresh files in the working folder" });
     await expect.element(refresh).toBeVisible();
     refresh.element().focus();
 

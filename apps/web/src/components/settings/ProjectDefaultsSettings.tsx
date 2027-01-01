@@ -160,10 +160,10 @@ export function ProjectDefaultsSettings({ category }: { category: ProjectSetting
       title={gt`Model`}
       description={
         isProjectScope
-          ? gt`Model for new threads in this project.`
+          ? gt`Model for new threads in this workspace.`
           : !unavailable && modelSource !== "project" && automaticModel && !mixedModel && selection
-            ? gt`New threads use the current thread’s model or your last pick, then the model shown here. Projects can override this.`
-            : gt`Default model for new threads. Projects can override it.`
+            ? gt`New threads use the current thread’s model or your last pick, then the model shown here. Workspaces can override this.`
+            : gt`Default model for new threads. Workspaces can override it.`
       }
       status={
         mixedModel
@@ -242,16 +242,16 @@ export function ProjectDefaultsSettings({ category }: { category: ProjectSetting
       settingKeys={["defaultThreadEnvMode"]}
       mixed={mixedWorkspace}
       id={searchableSetting("new-threads").id}
-      title={gt`Workspace`}
+      title={gt`Working folder`}
       description={
         isProjectScope
-          ? gt`Where new threads in this project start.`
-          : gt`Where new threads start. Projects and their t3.json can override it.`
+          ? gt`Where new threads in this workspace start.`
+          : gt`Where new threads start. Workspaces and their t3.json can override it.`
       }
       resetAction={
         !isProjectScope && settings.defaultThreadEnvMode !== null ? (
           <SettingResetButton
-            ariaLabel={gt`Reset default workspace to default`}
+            ariaLabel={gt`Reset working folder to default`}
             onClick={() => updateSettings({ defaultThreadEnvMode: null })}
           />
         ) : null
@@ -264,7 +264,7 @@ export function ProjectDefaultsSettings({ category }: { category: ProjectSetting
               updateSettings({ defaultThreadEnvMode: value });
           }}
         >
-          <SelectTrigger size="sm" aria-label={gt`Default workspace`}>
+          <SelectTrigger size="sm" aria-label={gt`Default working folder`}>
             <SelectValue>
               {(value: string | null) =>
                 value === "local" || value === "worktree"
@@ -388,8 +388,8 @@ export function ProjectDefaultsSettings({ category }: { category: ProjectSetting
             {...searchableSetting("default-permissions")}
             description={
               isProjectScope
-                ? gt`Permissions for new threads in this project.`
-                : gt`Default permissions for new threads. Projects can override them.`
+                ? gt`Permissions for new threads in this workspace.`
+                : gt`Default permissions for new threads. Workspaces can override them.`
             }
             resetAction={
               settings.defaultRuntimeMode !== DEFAULT_SERVER_SETTINGS.defaultRuntimeMode ? (
@@ -475,8 +475,8 @@ export function ProjectDefaultsSettings({ category }: { category: ProjectSetting
             title={gt`Automatically pull`}
             description={
               isProjectScope
-                ? gt`Keeps this project's default branch current when the checkout has no local changes or commits.`
-                : gt`Keeps the default branch current when the checkout has no local changes or commits. Projects can override it.`
+                ? gt`Keeps this workspace's default branch current when the checkout has no local changes or commits.`
+                : gt`Keeps the default branch current when the checkout has no local changes or commits. Workspaces can override it.`
             }
             resetAction={
               settings.defaultAutoPull ? (
@@ -529,7 +529,7 @@ export function ProjectDefaultsSettings({ category }: { category: ProjectSetting
             {...searchableSetting("pull-request-merge-method")}
             description={
               isProjectScope
-                ? gt`Pull requests in this project start with this method.`
+                ? gt`Pull requests in this workspace start with this method.`
                 : gt`Pull requests start with this method. Last selected reuses whatever you chose most recently on this device.`
             }
             resetAction={
@@ -604,8 +604,8 @@ export function WorktreeSubmodulesRow() {
       {...searchableSetting("worktree-submodules")}
       description={
         isProjectScope
-          ? gt`How new worktrees in this project populate git submodules.`
-          : gt`How new worktrees populate git submodules. Projects and their t3.json can override it.`
+          ? gt`How new worktrees in this workspace populate git submodules.`
+          : gt`How new worktrees populate git submodules. Workspaces and their t3.json can override it.`
       }
       resetAction={
         !isProjectScope && settings.worktreeSubmodules !== null ? (

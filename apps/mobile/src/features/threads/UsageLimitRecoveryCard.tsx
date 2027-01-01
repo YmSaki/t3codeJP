@@ -92,7 +92,7 @@ export function UsageLimitRecoveryCard({
     cancelledReason === "provider_changed"
       ? gt`Auto-resume cancelled because the provider changed`
       : cancelledReason === "provider_disabled"
-        ? gt`Auto-resume cancelled because the provider is turned off for this project`
+        ? gt`Auto-resume cancelled because the provider is turned off for this workspace`
         : retryPending
           ? gt`Waiting to retry.`
           : resetDate === null

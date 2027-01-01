@@ -29,7 +29,7 @@ test(
       );
 
       await t3.open();
-      const workspace = screen.getByRole("combobox", "Workspace", { exact: true });
+      const workspace = screen.getByRole("combobox", "Working folder", { exact: true });
       await workspace.getByText("Current checkout").waitFor({ timeout: 60_000 });
       await screen.getByRole("textbox").fill("Plan the next change");
       const draftPath = new URL(await browser.url()).pathname;

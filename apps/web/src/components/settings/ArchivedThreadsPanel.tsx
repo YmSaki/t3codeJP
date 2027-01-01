@@ -491,7 +491,7 @@ export function ArchivedThreadsPanel() {
               <PageEmptyState
                 icon={<SearchIcon />}
                 title={gt`No matching archived threads`}
-                description={gt`Try another title, project, or environment.`}
+                description={gt`Try another title, workspace, or environment.`}
                 className="py-12"
               />
             </div>

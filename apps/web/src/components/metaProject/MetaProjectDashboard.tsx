@@ -207,7 +207,7 @@ export function MetaProjectDashboard(props: MetaProjectDashboardProps) {
               <T>No hub environment connected</T>
             </EmptyTitle>
             <EmptyDescription>
-              <T>Connect to a T3 environment to view and manage Meta-Projects.</T>
+              <T>Connect to a T3 environment to view and manage projects.</T>
             </EmptyDescription>
           </EmptyHeader>
         </Empty>
@@ -220,7 +220,7 @@ export function MetaProjectDashboard(props: MetaProjectDashboardProps) {
       <div className="flex flex-1 items-center justify-center gap-2 p-8 text-sm text-muted-foreground">
         <Spinner />
         <span>
-          <T>Loading Meta-Project...</T>
+          <T>Loading project...</T>
         </span>
       </div>
     );
@@ -232,7 +232,7 @@ export function MetaProjectDashboard(props: MetaProjectDashboardProps) {
         <Alert variant="error">
           <AlertCircleIcon />
           <AlertTitle>
-            <T>Could not load Meta-Project</T>
+            <T>Could not load project</T>
           </AlertTitle>
           <AlertDescription>{metaProjectQuery.error}</AlertDescription>
         </Alert>
@@ -250,7 +250,7 @@ export function MetaProjectDashboard(props: MetaProjectDashboardProps) {
               <LayersIcon />
             </EmptyMedia>
             <EmptyTitle>
-              <T>Meta-Project not found</T>
+              <T>Project not found</T>
             </EmptyTitle>
             <EmptyDescription>
               <T>It may have been deleted or belongs to another environment.</T>
@@ -341,7 +341,7 @@ export function MetaProjectDashboard(props: MetaProjectDashboardProps) {
       const squashed = squashAtomCommandFailure(result);
       toastManager.add({
         type: "error",
-        title: gt`Failed to remove repository`,
+        title: gt`Failed to remove workspace from project`,
         description: squashed instanceof Error ? squashed.message : gt`Please try again.`,
       });
     }
@@ -359,14 +359,14 @@ export function MetaProjectDashboard(props: MetaProjectDashboardProps) {
       const squashed = squashAtomCommandFailure(result);
       toastManager.add({
         type: "error",
-        title: gt`Failed to delete Meta-Project`,
+        title: gt`Failed to delete project`,
         description: squashed instanceof Error ? squashed.message : gt`Please try again.`,
       });
       return;
     }
     toastManager.add({
       type: "success",
-      title: gt`Meta-Project deleted`,
+      title: gt`Project deleted`,
     });
     props.onDeleted?.(metaProject.id);
   };
@@ -460,7 +460,7 @@ export function MetaProjectDashboard(props: MetaProjectDashboardProps) {
             <div className="flex flex-wrap items-center gap-2">
               <Badge variant={appearance.color} size="default">
                 <MetaProjectIcon icon={appearance.icon} className="size-3.5" />
-                <span>{gt`Workspace`}</span>
+                <span>{gt`Project`}</span>
               </Badge>
               {metaProject.pinnedAt !== null ? (
                 <Badge variant="outline" size="sm">
@@ -481,7 +481,7 @@ export function MetaProjectDashboard(props: MetaProjectDashboardProps) {
             ) : null}
 
             <div className="flex flex-wrap items-center gap-2 pt-1 text-xs text-muted-foreground">
-              <span>{gt`${{ count: metaProject.members.length }} repositories`}</span>
+              <span>{gt`${{ count: metaProject.members.length }} workspaces`}</span>
               {uniqueMemberEnvIds.map((envId) => {
                 const env = envById.get(envId);
                 return (
@@ -540,7 +540,7 @@ export function MetaProjectDashboard(props: MetaProjectDashboardProps) {
             <Button
               size="icon-sm"
               variant="ghost"
-              aria-label={gt`Refresh workspace`}
+              aria-label={gt`Refresh project`}
               onClick={() => {
                 metaProjectQuery.refresh();
                 rollupQuery.refresh();
@@ -551,7 +551,7 @@ export function MetaProjectDashboard(props: MetaProjectDashboardProps) {
             <Button
               size="icon-sm"
               variant="ghost-destructive"
-              aria-label={gt`Delete Meta-Project`}
+              aria-label={gt`Delete Project`}
               disabled={deleting}
               onClick={() => void handleDeleteMetaProject()}
             >
@@ -568,7 +568,7 @@ export function MetaProjectDashboard(props: MetaProjectDashboardProps) {
                   <T>Shared Handbook (instructions_md)</T>
                 </h2>
                 <p className="text-xs text-muted-foreground">
-                  <T>Injected into agents and PM threads working inside this Meta-Project.</T>
+                  <T>Injected into agents and PM threads working inside this project.</T>
                 </p>
               </div>
               <div className="flex items-center gap-2">
@@ -612,7 +612,7 @@ export function MetaProjectDashboard(props: MetaProjectDashboardProps) {
           <div className="space-y-3 rounded-xl border border-border bg-card p-4 lg:col-span-2">
             <div className="flex items-center justify-between gap-2">
               <h2 className="text-sm font-semibold text-foreground">
-                <T>Member Repositories</T>
+                <T>Member Workspaces</T>
               </h2>
               <Button size="xs" variant="outline" onClick={() => setEditOpen(true)}>
                 <T>Manage</T>
@@ -621,7 +621,7 @@ export function MetaProjectDashboard(props: MetaProjectDashboardProps) {
 
             {metaProject.members.length === 0 ? (
               <p className="rounded-lg border border-dashed border-border p-3 text-xs text-muted-foreground">
-                <T>No repositories assigned yet. Click Manage to attach repositories.</T>
+                <T>No workspaces assigned yet. Click Manage to add workspaces.</T>
               </p>
             ) : (
               <div className="space-y-2">
@@ -665,7 +665,7 @@ export function MetaProjectDashboard(props: MetaProjectDashboardProps) {
                         <Button
                           size="icon-tiny"
                           variant="ghost"
-                          aria-label={gt`Remove repository`}
+                          aria-label={gt`Remove from project`}
                           onClick={() =>
                             void handleRemoveMember(member.environmentId, member.projectId)
                           }
@@ -739,7 +739,7 @@ export function MetaProjectDashboard(props: MetaProjectDashboardProps) {
             <div className="space-y-2">
               {rollup === null || rollup.activeThreads.length === 0 ? (
                 <p className="rounded-xl border border-dashed border-border p-6 text-center text-sm text-muted-foreground">
-                  <T>No active threads across this Meta-Project right now.</T>
+                  <T>No active threads across this project right now.</T>
                 </p>
               ) : (
                 rollup.activeThreads.map((thread: RollupThreadEntry) => {
@@ -895,7 +895,7 @@ export function MetaProjectDashboard(props: MetaProjectDashboardProps) {
           {activeTab === "monitors" ? (
             monitorMember === null ? (
               <p className="rounded-xl border border-dashed border-border p-6 text-center text-sm text-muted-foreground">
-                <T>Add a repository to this Meta-Project to configure repo monitors.</T>
+                <T>Add a workspace to this project to configure repo monitors.</T>
               </p>
             ) : (
               <div className="space-y-3">

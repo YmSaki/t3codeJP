@@ -25,7 +25,7 @@ before sharing sensitive information.
 ## In the app
 
 Open the command palette and choose **Triage an issue**. A new thread with no
-project opens, with the triage playbook linked in the message. Choose any
+workspace opens, with the triage playbook linked in the message. Choose any
 provider, describe what went wrong after the link, and send. T3 Code gets the
 source for the server's version while you write.
 

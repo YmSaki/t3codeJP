@@ -217,7 +217,7 @@ export function UnifiedImportWizard({
             </h3>
             <p className="text-xs text-muted-foreground">
               <T>
-                Scan and selectively import threads, context handoff summaries, and project rules
+                Scan and selectively import threads, context handoff summaries, and workspace rules
                 across Claude Code, Codex, Pi, Cursor, OpenCode, Antigravity, and Kiro-compatible
                 rules.
               </T>
@@ -348,7 +348,7 @@ export function UnifiedImportWizard({
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="text-xs font-medium text-muted-foreground">
               <T>
-                Detected projects (<Var>{candidates.length}</Var>)
+                Detected workspaces (<Var>{candidates.length}</Var>)
               </T>
             </div>
             <div className="flex items-center gap-2">
@@ -382,7 +382,7 @@ export function UnifiedImportWizard({
                   <p>
                     {activeEnvironmentId === null
                       ? gt`Connect to an environment to scan local AI sessions.`
-                      : gt`No matching projects found for the current source and time window.`}
+                      : gt`No matching workspaces found for the current source and time window.`}
                   </p>
                 </div>
               ) : (
@@ -455,7 +455,7 @@ export function UnifiedImportWizard({
               <T>Import options</T>
             </h4>
             <p className="text-xs text-muted-foreground">
-              <T>Choose rules, handoff generation, and optional MetaProject target.</T>
+              <T>Choose rules, handoff generation, and optional project target.</T>
             </p>
           </div>
 
@@ -470,7 +470,7 @@ export function UnifiedImportWizard({
               />
               <span className="space-y-0.5">
                 <span className="block text-xs font-medium text-foreground">
-                  <T>Merge project rules &amp; skills</T>
+                  <T>Merge workspace rules &amp; skills</T>
                 </span>
                 <span className="block text-xs text-muted-foreground">
                   <T>AGENTS.md, CLAUDE.md, .cursor/rules/*.mdc, .gemini/*</T>
@@ -517,7 +517,7 @@ export function UnifiedImportWizard({
             {availableMetaProjects.length > 0 ? (
               <div className="space-y-1.5">
                 <span className="block text-xs font-medium text-foreground">
-                  <T>Target MetaProject (optional)</T>
+                  <T>Target Project (optional)</T>
                 </span>
                 <Select
                   value={selectionState.targetMetaProjectId ?? "__none__"}
@@ -529,16 +529,16 @@ export function UnifiedImportWizard({
                     })
                   }
                 >
-                  <SelectTrigger size="sm" aria-label={gt`Target MetaProject`}>
+                  <SelectTrigger size="sm" aria-label={gt`Target Project`}>
                     <SelectValue>
                       {availableMetaProjects.find(
                         (mp) => mp.id === selectionState.targetMetaProjectId,
-                      )?.title ?? gt`Standalone (no MetaProject)`}
+                      )?.title ?? gt`Standalone (no project)`}
                     </SelectValue>
                   </SelectTrigger>
                   <SelectPopup align="end" alignItemWithTrigger={false}>
                     <SelectItem value="__none__">
-                      <T>Standalone (no MetaProject)</T>
+                      <T>Standalone (no project)</T>
                     </SelectItem>
                     {availableMetaProjects.map((mp) => (
                       <SelectItem key={mp.id} value={mp.id}>
@@ -687,7 +687,7 @@ export function UnifiedImportWizard({
             <div className="space-y-1">
               <div className="flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
                 <FileTextIcon className="size-3.5" />
-                <T>Merged project instructions candidate</T>
+                <T>Merged workspace instructions candidate</T>
               </div>
               <pre className="max-h-40 overflow-auto whitespace-pre-wrap rounded-lg border border-border/70 bg-background/60 p-3 font-mono text-xs text-foreground">
                 {lastImportResult.instructionsMd}

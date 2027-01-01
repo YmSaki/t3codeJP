@@ -58,13 +58,13 @@ export function MissingWorkspaceCard({
   return (
     <View className="mb-2 gap-2 rounded-2xl border border-warning-border bg-warning p-3">
       <Text accessibilityRole="alert" className="font-t3-medium text-warning-foreground">
-        <T>Workspace folder missing</T>
+        <T>Working folder missing</T>
       </Text>
       <Text className="font-mono text-xs text-warning-foreground">{workspace.path}</Text>
       {canMove ? (
         <View className="gap-2">
           <Button
-            label={workspace.changeProject ? gt`Change project folder` : gt`Choose folder`}
+            label={workspace.changeProject ? gt`Change workspace folder` : gt`Choose folder`}
             onPress={() =>
               navigation.dispatch(
                 StackActions.push("ThreadWorkspaceFolder", {
@@ -76,7 +76,7 @@ export function MissingWorkspaceCard({
             }
           />
           {thread.lineage.sideChat !== true ? (
-            <Button label={gt`Continue without project`} onPress={() => open("scratch")} />
+            <Button label={gt`Continue without workspace`} onPress={() => open("scratch")} />
           ) : null}
         </View>
       ) : null}
@@ -111,7 +111,7 @@ export function ThreadWorkspaceSheet({ route }: StaticScreenProps<WorkspaceTarge
   const [error, setError] = useState<string | null>(null);
   const source = thread?.worktreePath ?? current?.workspaceRoot;
   const close = () => navigation.goBack();
-  const title = mode === "scratch" ? gt`Continue without project` : gt`Move thread to project`;
+  const title = mode === "scratch" ? gt`Continue without workspace` : gt`Move thread to workspace`;
   const submit = async () => {
     const target =
       mode === "scratch" || selection === "scratch"
@@ -127,7 +127,7 @@ export function ThreadWorkspaceSheet({ route }: StaticScreenProps<WorkspaceTarge
     if (result._tag === "Failure") {
       setError(
         errorDisplayMessage(squashAtomCommandFailure(result), m) ??
-          gt`Could not change the workspace.`,
+          gt`Could not change the working folder.`,
       );
     } else if (navigation.isFocused()) {
       close();
@@ -190,7 +190,7 @@ export function ThreadWorkspaceSheet({ route }: StaticScreenProps<WorkspaceTarge
           {!current?.isScratch ? (
             <Pressable
               accessibilityRole="radio"
-              accessibilityLabel={gt`No project`}
+              accessibilityLabel={gt`No workspace`}
               accessibilityState={{ checked: selection === "scratch" }}
               disabled={pending}
               onPress={() => setSelection("scratch")}
@@ -206,7 +206,7 @@ export function ThreadWorkspaceSheet({ route }: StaticScreenProps<WorkspaceTarge
                 type="monochrome"
               />
               <Text className="flex-1 font-t3-medium">
-                <T>No project</T>
+                <T>No workspace</T>
               </Text>
             </Pressable>
           ) : null}

@@ -645,8 +645,8 @@ export function summarizeT3ToolCalls(
             msg`${plural(
               { count },
               {
-                one: part`Read ${{ count }} project`,
-                other: part`Read ${{ count }} projects`,
+                one: part`Read ${{ count }} workspace`,
+                other: part`Read ${{ count }} workspaces`,
               },
             )}`,
           )
@@ -654,8 +654,8 @@ export function summarizeT3ToolCalls(
             msg`${plural(
               { count },
               {
-                one: part`Tried to read ${{ count }} project`,
-                other: part`Tried to read ${{ count }} projects`,
+                one: part`Tried to read ${{ count }} workspace`,
+                other: part`Tried to read ${{ count }} workspaces`,
               },
             )}`,
           );
@@ -668,8 +668,8 @@ export function summarizeT3ToolCalls(
             msg`${plural(
               { count },
               {
-                one: part`Registered ${{ count }} project`,
-                other: part`Registered ${{ count }} projects`,
+                one: part`Registered ${{ count }} workspace`,
+                other: part`Registered ${{ count }} workspaces`,
               },
             )}`,
           )
@@ -677,8 +677,8 @@ export function summarizeT3ToolCalls(
             msg`${plural(
               { count },
               {
-                one: part`Tried to register ${{ count }} project`,
-                other: part`Tried to register ${{ count }} projects`,
+                one: part`Tried to register ${{ count }} workspace`,
+                other: part`Tried to register ${{ count }} workspaces`,
               },
             )}`,
           );
@@ -691,8 +691,8 @@ export function summarizeT3ToolCalls(
             msg`${plural(
               { count },
               {
-                one: part`Updated ${{ count }} project`,
-                other: part`Updated ${{ count }} projects`,
+                one: part`Updated ${{ count }} workspace`,
+                other: part`Updated ${{ count }} workspaces`,
               },
             )}`,
           )
@@ -700,8 +700,8 @@ export function summarizeT3ToolCalls(
             msg`${plural(
               { count },
               {
-                one: part`Tried to update ${{ count }} project`,
-                other: part`Tried to update ${{ count }} projects`,
+                one: part`Tried to update ${{ count }} workspace`,
+                other: part`Tried to update ${{ count }} workspaces`,
               },
             )}`,
           );
@@ -714,8 +714,8 @@ export function summarizeT3ToolCalls(
             msg`${plural(
               { count },
               {
-                one: part`Deleted ${{ count }} project`,
-                other: part`Deleted ${{ count }} projects`,
+                one: part`Deleted ${{ count }} workspace`,
+                other: part`Deleted ${{ count }} workspaces`,
               },
             )}`,
           )
@@ -723,8 +723,8 @@ export function summarizeT3ToolCalls(
             msg`${plural(
               { count },
               {
-                one: part`Tried to delete ${{ count }} project`,
-                other: part`Tried to delete ${{ count }} projects`,
+                one: part`Tried to delete ${{ count }} workspace`,
+                other: part`Tried to delete ${{ count }} workspaces`,
               },
             )}`,
           );
@@ -1548,8 +1548,8 @@ export function summarizeT3ToolCalls(
             msg`${plural(
               { count },
               {
-                one: part`Listed projects ${{ count }} time`,
-                other: part`Listed projects ${{ count }} times`,
+                one: part`Listed workspaces ${{ count }} time`,
+                other: part`Listed workspaces ${{ count }} times`,
               },
             )}`,
           )
@@ -1557,8 +1557,8 @@ export function summarizeT3ToolCalls(
             msg`${plural(
               { count },
               {
-                one: part`Tried to list projects ${{ count }} time`,
-                other: part`Tried to list projects ${{ count }} times`,
+                one: part`Tried to list workspaces ${{ count }} time`,
+                other: part`Tried to list workspaces ${{ count }} times`,
               },
             )}`,
           );

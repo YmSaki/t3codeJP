@@ -347,12 +347,12 @@ function ProjectFolderMenu(props: {
         {canPin ? (
           <MenuItem onClick={() => actions.setPinned(group, !group.pinned)}>
             {group.pinned ? <PinOffIcon /> : <PinIcon />}
-            {group.pinned ? <T>Unpin project</T> : <T>Pin project</T>}
+            {group.pinned ? <T>Unpin workspace</T> : <T>Pin workspace</T>}
           </MenuItem>
         ) : null}
         <MenuItem onClick={() => actions.openSettings(group)}>
           <SettingsIcon />
-          <T>Project settings</T>
+          <T>Workspace settings</T>
         </MenuItem>
         {removable.length > 0 ? <MenuSeparator /> : null}
         {removable.map((member) => (

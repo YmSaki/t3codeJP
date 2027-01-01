@@ -190,17 +190,19 @@ function showWorkspaceContextMenu(event: ReactMouseEvent, workspacePath: string,
       const clipboardPath = formatFilePathForClipboard(workspacePath);
       void writeTextToClipboard(clipboardPath, {
         target: "workspace path",
-        unavailableMessage: msg("Clipboard API is unavailable while copying workspace path."),
-        failureMessage: msg("Failed to copy workspace path to the clipboard."),
+        unavailableMessage: msg(
+          "Clipboard API is unavailable while copying the working folder path.",
+        ),
+        failureMessage: msg("Failed to copy the working folder path to the clipboard."),
       }).then(undefined, (error: unknown) => {
         toastManager.add(
           stackedThreadToast({
             type: "error",
             title: m(msg("Failed to copy path")),
             description: isClipboardApiUnavailableError(error)
-              ? m(msg("Clipboard API is unavailable while copying workspace path."))
+              ? m(msg("Clipboard API is unavailable while copying the working folder path."))
               : isClipboardWriteError(error)
-                ? m(msg("Failed to copy workspace path to the clipboard."))
+                ? m(msg("Failed to copy the working folder path to the clipboard."))
                 : (thrownErrorMessage(error, m) ?? m(msg("An error occurred."))),
           }),
         );
@@ -531,7 +533,7 @@ const RunContextSelector = memo(function RunContextSelector({
         {showWorkspaceMenu ? (
           <MenuGroup>
             <MenuGroupLabel>
-              <T>Workspace</T>
+              <T>Working folder</T>
             </MenuGroupLabel>
             <MenuRadioGroup
               value={effectiveEnvMode}

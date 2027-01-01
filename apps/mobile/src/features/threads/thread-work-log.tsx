@@ -1039,7 +1039,7 @@ function WorkspacePreparationRetryButton(props: {
       <Button
         label={gt`Retry`}
         tone="secondary"
-        accessibilityLabel={gt`Retry workspace preparation`}
+        accessibilityLabel={gt`Retry working folder preparation`}
         disabled={busy}
         onPress={() => {
           setBusy(true);

@@ -408,7 +408,7 @@ function PublishStep({
           title={gt`Publish agent activity`}
           description={
             activityDestination
-              ? gt`Send project and thread titles, model names, activity status, and environment and thread IDs to ${{ relayDestination: activityDestination }} for mobile notifications and Live Activities.`
+              ? gt`Send workspace and thread titles, model names, activity status, and environment and thread IDs to ${{ relayDestination: activityDestination }} for mobile notifications and Live Activities.`
               : unavailable
           }
           checked={publishAgentActivity}

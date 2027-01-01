@@ -350,7 +350,7 @@ function ProviderDetail(props: {
           ? gt`Changes apply only to ${{ project: project.label }}.`
           : undefined)),
     projectScoped
-      ? gt`The settings below apply to the whole environment. Select All projects to change them.`
+      ? gt`The settings below apply to the whole environment. Select All workspaces to change them.`
       : undefined,
   ]
     .filter(Boolean)

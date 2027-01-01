@@ -165,7 +165,7 @@ with its default.
 
 - `"locked": false` sets a default. It applies wherever the user has not chosen a value of their
   own, and users can change it.
-- `"locked": true` sets the value. Users and agents cannot change it, in Settings or in a project's
+- `"locked": true` sets the value. Users and agents cannot change it, in Settings or in a workspace's
   settings, and Settings shows the control as managed by your organization. Removing the policy
   brings back the user's own value.
 
@@ -176,7 +176,7 @@ A few settings need care:
 - A setting that can be empty, such as `defaultModelSelection`, is managed as a whole. You cannot
   manage one field inside it.
 - `defaultRuntimeMode` cannot be broader than [`maxRuntimeMode`](#permission-modes).
-- `worktreeCleanup`, which projects can also set, overrides the `worktree` rules in
+- `worktreeCleanup`, which workspaces can also set, overrides the `worktree` rules in
   `storageCleanup`. Lock it along with those rules; T3 Code refuses a policy that locks only the
   rules.
 - `observability` cannot be managed. Its OTLP endpoints come from each user's environment

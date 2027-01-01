@@ -339,8 +339,8 @@ it("starts with three closed rows, then installs every agent at once and opens t
   const names = [...document.querySelectorAll("span.font-medium")].map((node) => node.textContent);
   expect(names.slice(0, 3)).toEqual(["Claude Code", "Codex", "Antigravity"]);
   // Projects wait for an agent.
-  expect(pageText()).toContain("Projects · after your first agent is ready");
-  expect(pageText()).not.toContain("Bring in your projects");
+  expect(pageText()).toContain("Workspaces · after your first agent is ready");
+  expect(pageText()).not.toContain("Bring in your workspaces");
   expect(state.startProviderInstall).not.toHaveBeenCalled();
 
   await click("Set up all");
@@ -407,7 +407,7 @@ it("signs in to Claude Code with a pasted code, opening claude.ai only when aske
   expect(pageText()).toContain("You're set. 1 agent ready.");
   expect(pageText()).toContain("Max plan");
   // Projects open once an agent is ready.
-  expect(pageText()).toContain("Bring in your projects");
+  expect(pageText()).toContain("Bring in your workspaces");
   expect(state.openExternal).toHaveBeenCalledOnce();
 });
 

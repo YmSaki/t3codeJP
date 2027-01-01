@@ -2,7 +2,7 @@
 
 T3 Code shows a Welcome page when you open a new installation. Existing
 workspaces skip it. It shows what T3 Code found on the computer you are using,
-including your agents and projects from your Claude Code, Codex, and Pi history. Only an agent is needed to start chatting.
+including your agents and workspaces from your Claude Code, Codex, and Pi history. Only an agent is needed to start chatting.
 
 To see the page again, go to **Settings → About → Welcome page** and select
 **Open**. Direct links, such as Settings, open normally before setup is done.
@@ -14,7 +14,7 @@ If T3 Code cannot read your saved settings, it shows **Could not read settings**
 Select **Retry** after storage becomes available. Setup does not replace
 unreadable settings with defaults.
 
-To import more projects, open **Settings → Projects → Import projects and their threads** and choose **Find projects** in the selected environment.
+To import more workspaces, open **Settings → Workspaces → Import workspaces and their threads** and choose **Find workspaces** in the selected environment.
 
 ## Agents
 
@@ -23,7 +23,7 @@ T3 Code lists the agents it found on the computer first, ready ones on top.
 is found, it reads **Set up an agent** and opens by itself:
 
 - **Turn on** enables an agent that is off on this computer, including one only
-  some projects use. T3 Code then checks whether it is installed and signed in.
+  some workspaces use. T3 Code then checks whether it is installed and signed in.
 - For Claude Code, **Install** or **Sign in** opens a terminal with the correct
   command ready to run. Install uses the vendor's own installer, which keeps
   **Update now** working in Settings.
@@ -45,13 +45,13 @@ provider instance. Sensitive values remain redacted in Settings and
 terminal metadata while the terminal process can use them.
 
 **Start** waits for one ready agent. Select **Start without an agent** to finish
-without one. Checked projects are still imported.
+without one. Checked workspaces are still imported.
 
 ## Phone
 
 For mobile access, [pair the bundled web client over Tailscale](./remote-access.md).
 
-## Projects
+## Workspaces
 
 T3 Code finds directories that Claude Code, Codex or Pi has used. Git repositories
 are listed first, newest activity on top. When the remote is on GitHub, the
@@ -59,19 +59,19 @@ group shows the repository as `owner/name`. Clones with the same remote share
 one group. Directories that are not git repositories sit under "Other folders".
 
 The page offers git repositories active within the last 30 days with at least
-three conversations, already checked. Projects already in T3 Code are not checked
+three conversations, already checked. Workspaces already in T3 Code are not checked
 again. Uncheck the box to start without them, or
 select **Review all** to pick from everything found, with "Select all" and
 "Select none". Linked worktrees of bare repositories
-can be offered as separate projects. Conversations in other linked git worktrees
+can be offered as separate workspaces. Conversations in other linked git worktrees
 count toward their main checkout, so a repository is offered even if you only
 worked in its worktrees. Codex scratch directories under `Documents/Codex`, and
 anything under `Downloads` are not offered.
 
 A large or malformed history can reach the scan limit. T3 Code keeps the
-projects it found and warns when projects or conversations may be missing.
+workspaces it found and warns when workspaces or conversations may be missing.
 
-Imported projects include Claude, Codex and Pi conversations active within the last
+Imported workspaces include Claude, Codex and Pi conversations active within the last
 30 days. You can continue those conversations in T3 Code. Pi is off by default:
 open **Add more agents** and select **Turn on** next to Pi, and the page looks for
 its sessions too. Pi sessions
@@ -79,7 +79,7 @@ are read from each enabled Pi provider's session directory, which follows
 `PI_CODING_AGENT_SESSION_DIR` and `PI_CODING_AGENT_DIR` in its environment. A
 Pi conversation imports its active branch, the one Pi reopens.
 
-To refresh the name of an imported Codex conversation, select its project
+To refresh the name of an imported Codex conversation, select its workspace
 again and run the import. For older conversations, use **Settings → Import**
 with **Allow re-import without duplicates** turned off. T3 Code matches by
 conversation ID and keeps the existing history and any title you set in T3 Code.
@@ -100,12 +100,12 @@ records every time, so opening the page again does not import it. It ignores
 malformed records and conversations with no messages, such as a session opened
 in an editor but never used. It skips unreadable or unparseable conversations.
 
-Each import attempt reads up to 100 conversations and 4 GiB per project.
+Each import attempt reads up to 100 conversations and 4 GiB per workspace.
 Conversations with no messages count toward the 4 GiB but not the 100. To
-continue a large batch, open the Welcome page again and pick the project in
+continue a large batch, open the Welcome page again and pick the workspace in
 **Review all**. Completed conversations are not imported again. You can continue
 without the remaining history.
 
 You can start without importing. While an import runs, T3 Code stays on the
 Welcome page. If you quit, open the Welcome page again from **Settings → About**; the
-projects you started stay checked.
+workspaces you started stay checked.

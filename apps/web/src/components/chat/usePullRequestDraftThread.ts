@@ -74,7 +74,7 @@ export function usePullRequestDraftThread(input: PullRequestDraftThreadInput) {
     checkoutPullRequest: DraftCheckoutPullRequest;
   }) => {
     if (!activeProject) {
-      throw new Error(m(msg("No active project is available for this pull request.")));
+      throw new Error(m(msg("No active workspace is available for this pull request.")));
     }
     const activeProjectRef = scopeProjectRef(activeProject.environmentId, activeProject.id);
     const activeDraftSession = routeKind === "draft" && draftId ? getDraftSession(draftId) : null;

@@ -52,8 +52,8 @@ function HighlightedFuzzyText(props: {
 
 function getPendingMessage(query: string, resolve: MessageResolver): string {
   return query.trim().length > 0
-    ? resolve(msg("Searching workspace files…"))
-    : resolve(msg("Indexing workspace files…"));
+    ? resolve(msg("Searching files in the working folder…"))
+    : resolve(msg("Indexing files in the working folder…"));
 }
 
 function getEmptyStateMessage(
@@ -82,7 +82,7 @@ function EmptyProjectFilePicker() {
       value=""
     >
       <div className="py-10 text-center text-sm text-muted-foreground">
-        <T>Open a project to search its files.</T>
+        <T>Open a workspace to search its files.</T>
       </div>
     </CommandPaletteContent>
   );

@@ -232,8 +232,8 @@ export function ComposerAddMenu(props: {
             {browsingFolders ? (
               <>
                 <TextInput
-                  accessibilityLabel={gt`Search workspace folders`}
-                  placeholder={gt`Search workspace folders`}
+                  accessibilityLabel={gt`Search folders in the working folder`}
+                  placeholder={gt`Search folders in the working folder`}
                   className="mx-2 my-2 rounded-lg bg-grouped-card px-3 py-2 text-foreground"
                   value={query}
                   onChangeText={setQuery}

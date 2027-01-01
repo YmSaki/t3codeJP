@@ -686,7 +686,7 @@ export function filterCommandPaletteGroups(
     if (input.projectSearchItems.length > 0) {
       searchableGroups.push({
         value: "projects-search",
-        label: resolve(msg("Projects")),
+        label: resolve(msg("Workspaces")),
         items: input.projectSearchItems,
       });
     }
@@ -918,9 +918,9 @@ export function getCommandPaletteInputPlaceholder(
 ): string {
   switch (mode) {
     case "root":
-      return resolve(msg("Search commands, projects, and threads..."));
+      return resolve(msg("Search commands, workspaces, and threads..."));
     case "root-browse":
-      return resolve(msg("Enter project path (e.g. ~/projects/my-app)"));
+      return resolve(msg("Enter workspace path (e.g. ~/projects/my-app)"));
     case "submenu":
       return resolve(msg("Search..."));
     case "submenu-browse":

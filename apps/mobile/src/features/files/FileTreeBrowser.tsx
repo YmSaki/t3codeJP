@@ -318,7 +318,7 @@ export function FileTreeBrowser(props: {
               <Text className="mt-1 text-xs leading-normal text-foreground-muted">
                 {props.searchQuery.trim().length > 0
                   ? gt`Try a different search.`
-                  : gt`The workspace is empty.`}
+                  : gt`The working folder is empty.`}
               </Text>
             </>
           )}

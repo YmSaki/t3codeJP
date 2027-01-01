@@ -374,7 +374,7 @@ function WorklogCalendarPage() {
               <div className="space-y-3 text-sm">
                 <div className="space-y-1.5">
                   <div className="text-xs font-medium text-muted-foreground">
-                    {gt`Search Title or Project`}
+                    {gt`Search Title or Workspace`}
                   </div>
                   <Input
                     placeholder={gt`Search...`}
@@ -585,7 +585,7 @@ function WorklogCalendarPage() {
                         <span className="text-xs font-medium break-words text-muted-foreground">
                           {item.slice.projectTitle ??
                             item.slice.projectId ??
-                            gt`Unassigned project`}
+                            gt`Unassigned workspace`}
                         </span>
                         <span className="break-words">{item.slice.title}</span>
                         <span className="text-xs text-muted-foreground tabular-nums">

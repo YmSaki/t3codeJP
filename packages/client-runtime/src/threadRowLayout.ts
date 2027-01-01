@@ -22,8 +22,8 @@ export type {
 
 export const SIDEBAR_ROW_ITEMS = [
   { id: "title", label: msg("Thread title") },
-  { id: "projectIcon", label: msg("Project icon") },
-  { id: "projectName", label: msg("Project name") },
+  { id: "projectIcon", label: msg("Workspace icon") },
+  { id: "projectName", label: msg("Workspace name") },
   { id: "environment", label: msg("Environment") },
   { id: "branch", label: msg("Branch and worktree") },
   { id: "terminals", label: msg("Running terminals") },

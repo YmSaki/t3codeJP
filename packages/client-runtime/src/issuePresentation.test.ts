@@ -43,7 +43,7 @@ describe("issueWriteAccess", () => {
   });
 
   it("names the server's reason a read-only issue cannot be changed", () => {
-    const outside = "This issue is outside every project's own scope, so it is read-only here.";
+    const outside = "This issue is outside every workspace's own scope, so it is read-only here.";
     expect(
       [
         issue({}),
@@ -56,7 +56,7 @@ describe("issueWriteAccess", () => {
       null,
       outside,
       outside,
-      "This issue's repository could not be matched to its project, so it is read-only here. Refresh to try again.",
+      "This issue's repository could not be matched to its workspace, so it is read-only here. Refresh to try again.",
     ]);
     expect(
       issueWriteAccess(issue({ writable: false, readOnlyReason: "scope-unverified" }), false)
@@ -79,7 +79,7 @@ describe("issueWriteAccess", () => {
       "This issue is locked, so only collaborators can comment on it.",
       "This issue's repository is archived, so nobody can comment on it.",
       "The tracker does not let your account comment on this issue.",
-      "This issue's repository could not be matched to its project, so it is read-only here. Refresh to try again.",
+      "This issue's repository could not be matched to its workspace, so it is read-only here. Refresh to try again.",
     ]);
   });
 });

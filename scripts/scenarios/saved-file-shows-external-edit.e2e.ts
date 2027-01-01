@@ -91,7 +91,7 @@ test(
     await runPromise(
       Effect.flatMap(FileSystem.FileSystem, (fs) => fs.writeFileString(notes, "external update")),
     );
-    await screen.getByRole("button", "Refresh workspace files").tap();
+    await screen.getByRole("button", "Refresh files in the working folder").tap();
     await expect
       .poll(() => loggedAfter("projects.readFile:Failure", "projects.readFile:Success"))
       .toBe(true);

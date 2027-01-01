@@ -32,7 +32,7 @@ export function canTurnThreadIntoProject(thread: EnvironmentThreadShell): boolea
 
 export async function turnThreadIntoProject(thread: EnvironmentThreadShell): Promise<void> {
   const m = await getMessages();
-  const title = m(msg("Could not turn thread into a project"));
+  const title = m(msg("Could not turn thread into a workspace"));
   if (!readEnvironmentScope(thread.environmentId, AuthOrchestrationOperateScope)) {
     Dialog.alert(title, m(msg("This connection cannot change threads.")));
     return;

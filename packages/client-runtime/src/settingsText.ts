@@ -25,7 +25,7 @@ export const TEXT_SETTINGS: Readonly<
   addProjectBaseDirectory: {
     title: msg("Base folder"),
     placeholder: "~/",
-    footer: msg`Add project starts in this folder. Leave empty to use ${{ path: "~/" }}.`,
+    footer: msg`Add workspace starts in this folder. Leave empty to use ${{ path: "~/" }}.`,
     multiline: false,
   },
 };

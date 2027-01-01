@@ -1,7 +1,7 @@
 # Outside agents
 
 Agents that T3 Code did not start can work with an environment through its MCP
-server. They can read projects and threads, start and message threads, and
+server. They can read workspaces and threads, start and message threads, and
 check which providers and models are available. This covers Claude Code or
 Codex in your own terminal, ChatGPT, and bots that support MCP. Each agent signs
 in once, and you choose what it may do.
@@ -74,10 +74,10 @@ picked there. With another code, choose what the agent may do here: **Auto** is
 selected by default, or the closest lower mode allowed by your organization’s
 policy. Approving without a code starts at **Read only**:
 
-- **Read only** lets the agent read projects and threads and see
+- **Read only** lets the agent read workspaces and threads and see
   the available providers and models. It cannot change anything.
 - **Supervised** through **Full access** also let it start, message and stop
-  threads in every project. A thread it starts or steers cannot run with more
+  threads in every workspace. A thread it starts or steers cannot run with more
   permissions than the mode you chose. [Workflow runs](workflows.md) choose
   their own modes, so only **Full access** (or the highest mode your
   organization's policy allows) can start, answer, resume or cancel them,
@@ -100,9 +100,9 @@ T3 Code.
   repository-relative paths and change types. Like the turn diff, it skips
   changes brought in only by a pull, merge, or rebase. Retry if the run is
   still `pending`. Pass `nextCursor` as `cursor` for the next page.
-- Tools that default to the caller's own project or thread need an explicit
+- Tools that default to the caller's own workspace or thread need an explicit
   `projectId` or `threadId`.
-- To list threads across projects, call `t3_thread_list` with
+- To list threads across workspaces, call `t3_thread_list` with
   `allProjects: true`, or use `t3_thread_search`.
 
 ## Share a Windows desktop window
@@ -214,7 +214,7 @@ Agents without OAuth support cannot connect.
 A bot that supports MCP Events (`io.modelcontextprotocol/events`) can learn
 when something happens without reading threads over and over: a turn ended, an
 agent waits on a person, a guest asked something, a watched pull request woke
-its thread. A bot can poll, stream, or receive events by webhook, narrowed to projects or threads. The environment keeps its latest 1,000 milestones in memory, so a bot that was
+its thread. A bot can poll, stream, or receive events by webhook, narrowed to workspaces or threads. The environment keeps its latest 1,000 milestones in memory, so a bot that was
 away longer, or reconnects after a restart, is told some may be missing and
 should reread what it cares about. Webhooks go only to public `https` addresses,
 a subscription lasts at most an hour before the bot must renew it, and signing
@@ -232,9 +232,9 @@ t3 thread show "$id"
 t3 thread list
 ```
 
-`.` means the project that contains the current folder, or a git worktree of
-its repository; a project id also works. A new thread uses the project's
-default model and permission mode, and runs in the project folder unless you
+`.` means the workspace that contains the current folder, or a git worktree of
+its repository; a workspace id also works. A new thread uses the workspace's
+default model and permission mode, and runs in the workspace folder unless you
 pass `--worktree <base-branch>`. Its title is the message's first line, or
 `--title`; add `--generate-title` to have it named from the message, as threads
 started in the app are. `send` never interrupts: a busy thread gets the message

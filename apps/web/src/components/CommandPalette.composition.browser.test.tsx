@@ -246,7 +246,7 @@ it("rejects a picked POSIX folder whose name ends in a space instead of adding i
       expect.objectContaining({
         type: "error",
         description:
-          "This folder's name ends in whitespace, which project paths cannot keep. Rename the folder, then choose it again.",
+          "This folder's name ends in whitespace, which workspace paths cannot keep. Rename the folder, then choose it again.",
       }),
     ),
   );
@@ -357,11 +357,11 @@ it("offers the add-project sources without a search field and picks one by keybo
   await using _screen = await render(<CommandPalette>{null}</CommandPalette>);
   await act(() => openCommandPalette({ open: "add-project" }));
   const input = page.getByRole("combobox");
-  await expect.element(input).toHaveAttribute("placeholder", "Add project");
+  await expect.element(input).toHaveAttribute("placeholder", "Add workspace");
   await userEvent.keyboard("x");
   await expect.element(input).toHaveValue("");
   await userEvent.keyboard("{ArrowDown}{ArrowUp}{Enter}");
-  await expect.element(input).toHaveAttribute("placeholder", "Project name");
+  await expect.element(input).toHaveAttribute("placeholder", "Workspace name");
   await input.fill("demo-project");
   await expect.element(input).toHaveValue("demo-project");
 });

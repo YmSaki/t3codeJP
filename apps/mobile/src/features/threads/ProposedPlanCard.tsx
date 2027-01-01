@@ -37,7 +37,7 @@ export function ProposedPlanCard(props: {
     const relativePath = path.trim();
     if (!canWrite || !props.workspaceRoot || inFlight.current) return;
     if (!relativePath) {
-      Dialog.alert(gt`Enter a workspace path`);
+      Dialog.alert(gt`Enter a path in the working folder`);
       return;
     }
     inFlight.current = true;
@@ -51,7 +51,7 @@ export function ProposedPlanCard(props: {
       setSaving(false);
     });
     if (result._tag === "Success") {
-      Dialog.alert(gt`Plan saved to workspace`, result.value.relativePath);
+      Dialog.alert(gt`Plan saved to working folder`, result.value.relativePath);
     } else if (!isAtomCommandInterrupted(result)) {
       const error = squashAtomCommandFailure(result);
       Dialog.alert(gt`Could not save plan`, errorDisplayMessage(error, m) ?? String(error));
@@ -69,14 +69,14 @@ export function ProposedPlanCard(props: {
       {props.renderMarkdown(stripDisplayedPlanMarkdown(props.markdown))}
       <View className="flex-row">
         <Button
-          label={saving ? gt`Saving...` : gt`Save to workspace`}
+          label={saving ? gt`Saving...` : gt`Save to working folder`}
           tone="secondary"
           disabled={!canWrite || !props.workspaceRoot || saving}
           onPress={() =>
             Dialog.prompt({
-              title: gt`Save plan to workspace`,
+              title: gt`Save plan to working folder`,
               // The write replaces an existing file, and the RPC has no create-only mode.
-              message: gt`Enter a path relative to the thread's workspace. A file already at that path is replaced.`,
+              message: gt`Enter a path relative to the thread's working folder. A file already at that path is replaced.`,
               initialValue: lastPath,
               confirmText: gt({ context: "verb, confirm button" })`Save`,
               onConfirm: (path) => void save(path),

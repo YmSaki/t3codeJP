@@ -112,7 +112,7 @@ function useThreadGitControlModel(props: ThreadGitMenuProps) {
         label: gt`Git unavailable`,
         disabled: true,
         kind: "show_hint" as const,
-        hint: gt`This workspace is not a git repository.`,
+        hint: gt`This working folder is not a git repository.`,
       };
     }
     const action = resolveQuickAction(gitStatus, busy, isDefaultRef, hasPrimaryRemote, messages);

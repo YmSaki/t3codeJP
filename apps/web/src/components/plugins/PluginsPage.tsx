@@ -82,7 +82,7 @@ export function PluginsPage() {
           cwd={workspace.cwd}
         />
       ) : (
-        <PluginsEmpty title={gt`No projects.`} />
+        <PluginsEmpty title={gt`No workspaces.`} />
       )}
     </SidebarInset>
   );

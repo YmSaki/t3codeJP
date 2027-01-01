@@ -8,19 +8,19 @@ Origin to clone and publish repositories, create pull requests, and review chang
 A turn's changed files and diff show only the turn's own work. When a turn pulls, merges, or
 rebases, the files Git brought in are left out. A file stays in the list when the turn edited it,
 committed it, or fixed a conflict in it. Use the branch comparison to review everything that changed
-against your base branch. Restore still returns the complete saved workspace.
+against your base branch. Restore still returns the complete saved working folder.
 
-In a [project with several repositories](multi-repo-projects.md),
+In a [workspace with several repositories](multi-repo-projects.md),
 the Diff pane shows every repository the turn changed. Use the repository picker next to the source picker to narrow the diff to one of
 them. Paths in the diff start at the thread's folder, so the same file name in two repositories
-stays apart. This works when the project folder itself is not a Git repository; the branch
+stays apart. This works when the workspace folder itself is not a Git repository; the branch
 comparison and uncommitted changes read one repository at a time, chosen from the same picker.
 
 The thread details panel lists each repository the thread has changed, most recent first, with its
 branch and uncommitted changes. Expand one to commit, push, or open a pull request in that
 repository; a pull request opened there, or already open for its branch when a turn ends, is linked
-to the thread. **Other repositories...** adds any other repository of the project to the list until you
-reload. In a worktree thread of a project with several repositories it adds a worktree of that
+to the thread. **Other repositories...** adds any other repository of the workspace to the list until you
+reload. In a worktree thread of a workspace with several repositories it adds a worktree of that
 repository to the thread instead; see [Worktree threads](multi-repo-projects.md#worktree-threads). A
 worktree thread of a single repository does not offer it.
 
@@ -183,32 +183,32 @@ If cloning or pushing asks for a username, run `origin auth setup-git` to point 
 credentials again. Origin repositories use HTTPS and are published privately. Repositories mirrored
 from GitHub keep their pull requests on GitHub; open those from the GitHub remote.
 
-## Start, clone, or publish a project
+## Start, clone, or publish a workspace
 
-To start from nothing, choose **New project** in the command palette (`Cmd/Ctrl+K`), or
-**New project** under **Add Project** on any client, and type a name. T3 Code makes a Git
+To start from nothing, choose **New workspace** in the command palette (`Cmd/Ctrl+K`), or
+**New workspace** under **Add Workspace** on any client, and type a name. T3 Code makes a Git
 repository in `~/.t3codejp/projects` (the `projects` folder of your T3 data directory) with a README,
-an icon, and a first commit, then opens a new thread in it. Until the project has a thread, new
-threads work in its folder, even when your default is a new worktree. The folder is named after the project,
+an icon, and a first commit, then opens a new thread in it. Until the workspace has a thread, new
+threads work in its folder, even when your default is a new worktree. The folder is named after the workspace,
 like `pinball-stats` for "Pinball Stats". Turn on **Create private repository on GitHub** to also
-publish it. If Git has no name or email on that machine, the project is created without the
+publish it. If Git has no name or email on that machine, the workspace is created without the
 first commit.
 
-Use **Add Project** in the command palette (`Cmd/Ctrl+K`) to clone a repository. Choose a hosting
+Use **Add Workspace** in the command palette (`Cmd/Ctrl+K`) to clone a repository. Choose a hosting
 provider or paste a Git URL, then choose where to save it. Only GitHub is listed at first. To list
 another provider here and in **Publish Repository**, turn on its switch under
 **Settings → Source control & issues**. A branch or file page copied from GitHub,
 GitLab, GitCafe, Codeberg or Bitbucket also works: T3 Code clones that repository's default branch.
-On other hosts, paste the repository's clone URL. The project opens right away while the
+On other hosts, paste the repository's clone URL. The workspace opens right away while the
 clone runs in the background: you can write your first prompt, and sending waits until the files
 are in place. A toast tracks progress and lets you cancel; if the clone fails, retry it from the
 toast or from the banner above the composer. When the host refuses the machine's SSH key, T3 Code
-clones over HTTPS with Git's credentials for that host instead, and the project's remote uses the
+clones over HTTPS with Git's credentials for that host instead, and the workspace's remote uses the
 HTTPS URL.
 
 To lay clones out like [ghq](https://github.com/x-motemen/ghq), turn on **Clone into host folders**
 under **Settings → Threads** (or **Source control** on mobile). Clones then default to
-`<host>/<owner>/<repo>` under **Add project starts in**, so set that to `~/ghq` to share ghq's
+`<host>/<owner>/<repo>` under **Add workspace starts in**, so set that to `~/ghq` to share ghq's
 folders. You can still change the destination before cloning.
 
 For a local Git repository without a remote, **Publish Repository** creates a hosted repository,
@@ -227,7 +227,7 @@ the intended remote with `git branch --set-upstream-to=<remote>/<branch>`.
 
 Choose how commit messages and pull request titles and descriptions are written in
 **Settings → Source control & issues → Commits & pull requests**. **Repository conventions** uses the
-project's instructions and recent commit subjects. **Custom instructions** applies your own
+workspace's instructions and recent commit subjects. **Custom instructions** applies your own
 instructions to commits and pull requests.
 
 ## Review and merge
@@ -240,7 +240,7 @@ GitLab calls these merge requests.
 
 Save a filter setup with **Views → Save current view** on the Pull Requests page. For example, choose
 **Reviewing** (**Your review** on mobile) and save it as "PRs Requesting My Review". Choose a saved view to restore its search,
-filters, sort order, and server/project scope. After changing filters, use **Update saved view** to
+filters, sort order, and server/workspace scope. After changing filters, use **Update saved view** to
 keep the changes, or save another view. You can also rename or delete views from the same menu.
 Saved views stay in the browser or app where you created them and do not sync across devices.
 
@@ -259,7 +259,7 @@ environment reconnects; submitting changes requires a connection.
 
 Enable **Remove agent credits when merging** in Settings → Source control & issues to remove recognized
 agent co-author and generated-by lines from GitHub merge and squash commit messages. Human
-co-authors stay credited. The setting is off by default and projects can override it. It also
+co-authors stay credited. The setting is off by default and workspaces can override it. It also
 applies to auto-merge, but not merge queues or native stack merges. Original commits keep their
 messages, so merge and rebase can still retain agent credits in those commits.
 
@@ -279,13 +279,13 @@ only enable it for environments you control and trust. Changing a saved endpoint
 environment clears its permission.
 
 Review details, linked PR status, and permitted review actions can then use another connected
-environment signed in to the same account on the same host. Each needs a project on that host.
+environment signed in to the same account on the same host. Each needs a workspace on that host.
 A connected local environment is preferred for actions and can answer slow or failed reads.
 Browsers and mobile clients need a paired environment to use its GitHub credentials.
 Credentials stay on their machines. Previously verified credentials remain usable for routing
 for ten minutes during a GitHub outage; new credentials must be verified first. An action with
 an uncertain result is never automatically retried elsewhere. Listings, diffs, and checkout or
-PR creation from Git actions continue to use the project's environment.
+PR creation from Git actions continue to use the workspace's environment.
 
 For Azure DevOps, use the host website to change comments. Bitbucket does not support reopening a
 declined pull request.
@@ -318,10 +318,10 @@ suggested question, or **Ask about this stop**, to open a thread that already kn
 are on. **Finish review** on the last stop opens the review with everything you collected.
 
 Agents can write guides too: ask one to prepare guides for a set of pull requests, and it starts
-them for you. Each is read through the project whose checkout has that repository.
+them for you. Each is read through the workspace whose checkout has that repository.
 
 To shape guides to your taste, write **Review guide instructions** in Settings → Source control & issues,
-such as what to show first or what to skip; projects can override them. They change emphasis and
+such as what to show first or what to skip; workspaces can override them. They change emphasis and
 ordering, not the guide's layout or which files it covers.
 
 ### Mark files as viewed
@@ -380,7 +380,7 @@ Ask the agent to watch, monitor, or babysit a pull request and it calls `watch_p
 the thread is active, the server checks the pull request every two minutes and wakes the agent when a
 check fails or waits for a maintainer's approval, the required checks pass, the other checks finish after a failure, new feedback arrives (comments, reviews of any kind including "Comment" and "Request changes", line comments, replies, and edits), or the branch starts to
 conflict. On github.com it also wakes the agent, with GitHub's reason, when the merge queue drops
-the pull request without merging it. Threads in a project that watch the same pull request share one check. On GitHub, a check
+the pull request without merging it. Threads in a workspace that watch the same pull request share one check. On GitHub, a check
 first asks whether anything changed and reads the pull request only when it did, which keeps
 watching inside GitHub's rate limit. Comments the thread itself posted, through T3 Code's pull
 request tools or `gh` and `glab` commands it ran, are not sent back to it. Posts from the same account made
@@ -422,26 +422,26 @@ a teammate approves, the thread stays in **Working** until the pull request merg
 watch stays on and still wakes the agent on new comments, failed checks or conflicts, and a watched
 thread never auto-settles.
 
-Cross-repository links use a project on the same host. Azure DevOps reviews require a project checked
+Cross-repository links use a workspace on the same host. Azure DevOps reviews require a workspace checked
 out from the matching organization and repository.
 
 ## Issues
 
-The Issues page lists the issues of every project whose remote is on GitHub, GitLab, Azure
+The Issues page lists the issues of every workspace whose remote is on GitHub, GitLab, Azure
 DevOps or Forgejo, grouped per tracker account. Open it from the sidebar's utility row or with
 **Open issues** in the command palette. Filter by open or closed, by your involvement
-(assigned, opened by you, mentioning you), and by tracker. Under **Projects**, uncheck the
-projects you do not want to see; the list remembers them, and a project you add later shows.
+(assigned, opened by you, mentioning you), and by tracker. Under **Workspaces**, uncheck the
+workspaces you do not want to see; the list remembers them, and a workspace you add later shows.
 The search box asks the tracker itself where it can search. Press **Load more** at the end of a group to read further back.
 The **Views** menu saves and restores a search, filter, and sort setup, as it does for pull
 requests.
 
-To list Linear issues beside a project's, connect Linear with an API key under
-Settings → Source control & issues, then pick one or more teams for that project there. Pick
-another team at any time to add it; uncheck every team to unbind the project. Each team's
+To list Linear issues beside a workspace's, connect Linear with an API key under
+Settings → Source control & issues, then pick one or more teams for that workspace there. Pick
+another team at any time to add it; uncheck every team to unbind the workspace. Each team's
 issues appear in the Linear group of the issue list, sorted with the rest by last update, and
 each can be loaded further on its own. Agents file new issues in the first team picked unless you name another bound team. To
-connect another Linear workspace or user, add another account in the same place; each project
+connect another Linear workspace or user, add another account in the same place; each workspace
 reads its teams through the account you picked them under.
 
 Select an issue to open it beside the list: description, comments, state changes, linked pull
@@ -450,7 +450,7 @@ comment, edit the title and description, change labels and assignees, react, and
 another state when the tracker and your account allow it. Where a GitHub repository has issue
 statuses (Backlog, Todo, In progress, and so on), those are the states you move between, as a
 Linear team's workflow states are; elsewhere you close or reopen, with a close reason where the
-tracker records one. An issue read through a project that does not own its repository is shown read-only.
+tracker records one. An issue read through a workspace that does not own its repository is shown read-only.
 
 An issue can be kept with a thread the way a pull request can: open it beside the thread (issue
 links in the conversation open there) and use **Link to this thread** in its header; **Unlink**

@@ -1,6 +1,6 @@
-# Diffs and workspace files
+# Diffs and files in the working folder
 
-Inspect changes, browse or edit workspace files, and send line-specific feedback directly to your agent without leaving the thread.
+Inspect changes, browse or edit files in the working folder, and send line-specific feedback directly to your agent without leaving the thread.
 
 ## Diff pane
 
@@ -11,23 +11,23 @@ Open the Diff pane in the right panel (web and desktop) and choose a source from
 - **Changes**: Full branch comparison against your base branch.
 - **Commits**: Inspect up to the newest 100 local commits individually.
 
-In [multi-repo projects](./multi-repo-projects.md), use the repository picker beside the source picker to filter by repository.
+In [multi-repo workspaces](./multi-repo-projects.md), use the repository picker beside the source picker to filter by repository.
 
 - **Find in diff**: Click into a diff and press `mod+f` to search across all loaded files (automatically unfolds matching files; `Enter` / `Shift+Enter` navigates matches).
 
-## Workspace files
+## Files in the working folder
 
 Open files from agent file links, the file picker, or the Diff pane to read or edit them (editing over a remote connection requires `filesystem:write`).
 
 On web and desktop, a file link in the chat opens in a dialog, so the right panel keeps what it was showing. **Open in panel** moves the file beside the conversation, and folder links always open there. To open files in the panel every time, change **Settings → Chat → Open file links in**.
 
 - Supports syntax-highlighted code/JSON, rendered and raw views for Markdown, HTML, CSV, and TSV, PDF previews, and ZIP browsing. Large files open automatically when the app and environment run on the same machine. If a remote file exceeds the preview download limit, select **Load anyway**.
-- Files outside the workspace open read-only.
+- Files outside the working folder open read-only.
 - Edits save on their own. If an agent changes the same file while you edit it, T3 Code keeps both texts and asks which one to use.
 
 ## Inline review comments
 
-Select lines in any diff or workspace file to leave a review comment. Comments attach to your composer as inline context chips so you can collect feedback across multiple files and send it to the agent in one message.
+Select lines in any diff or file in the working folder to leave a review comment. Comments attach to your composer as inline context chips so you can collect feedback across multiple files and send it to the agent in one message.
 
 ## Diff settings
 

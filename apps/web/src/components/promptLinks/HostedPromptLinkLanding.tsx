@@ -115,7 +115,7 @@ function summarize(
       details: [
         repository
           ? resolve(msg`Repository ${{ repository: promptLinkRepositoryName(repository) }}`)
-          : resolve(msg("No project")),
+          : resolve(msg("No workspace")),
         ...(provider
           ? [resolve(msg`Model ${{ model: model ? `${provider} ${model}` : provider }}`)]
           : []),

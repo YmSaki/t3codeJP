@@ -80,7 +80,7 @@ describe("workspace repository menu", () => {
     const localRow = screen.getByRole("button", { name: "Atlas", exact: true }).first();
     await userEvent.click(localRow, { button: "right" });
     await expect.element(screen.getByText("2 threads · Local")).toBeVisible();
-    await userEvent.click(screen.getByRole("menuitem", { name: "Project settings" }));
+    await userEvent.click(screen.getByRole("menuitem", { name: "Workspace settings" }));
     expect(actions.openSettings).toHaveBeenCalledExactlyOnceWith({
       environmentId: local,
       projectId: ProjectId.make("atlas"),

@@ -494,7 +494,7 @@ function ProjectIconPickerBody({
     <>
       <DialogHeader>
         <DialogTitle>
-          <T>Choose project icon</T>
+          <T>Choose workspace icon</T>
         </DialogTitle>
         <DialogDescription>
           <T>Choose an icon, emoji, or monogram.</T>

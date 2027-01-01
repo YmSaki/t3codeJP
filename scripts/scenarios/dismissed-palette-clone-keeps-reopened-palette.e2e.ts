@@ -96,8 +96,8 @@ test(
       await screen.getByText("Start", { exact: true }).waitFor({ timeout: 30_000 });
       const palette = screen.getByRole("dialog", "Command palette");
       await browser.keyboard.press("Control+k");
-      await palette.getByRole("combobox").fill("> Add project");
-      await palette.getByText("Add project", { exact: true }).tap();
+      await palette.getByRole("combobox").fill("> Add workspace");
+      await palette.getByText("Add workspace", { exact: true }).tap();
       await palette.getByRole("option", /^Git URL/).tap();
       await palette.getByRole("combobox").fill(`http://127.0.0.1:${address.port}/clone.git`);
       await screen.getByRole("button", "Continue (Enter)").tap();

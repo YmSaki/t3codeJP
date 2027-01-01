@@ -285,7 +285,7 @@ function WorkspaceImagePreview(props: {
     return (
       <MediaActions source={actionsSource}>
         <div className="flex min-h-0 flex-1 items-center justify-center px-6 text-center text-xs leading-relaxed text-destructive">
-          <T>Unable to load workspace image.</T>
+          <T>Unable to load image from the working folder.</T>
         </div>
       </MediaActions>
     );
@@ -2405,7 +2405,7 @@ function FilePreviewPanelContent({
                 {!isHostFile ? (
                   <p className="text-muted-foreground">
                     <T>
-                      Workspace folder:{" "}
+                      Working folder:{" "}
                       <code className="break-all font-mono select-all">
                         <Var>{file.readError?.cwd ?? cwd}</Var>
                       </code>

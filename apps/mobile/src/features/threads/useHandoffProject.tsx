@@ -80,7 +80,7 @@ export function useHandoffProject(
         : undefined,
     picker:
       needsProject && candidates.length > 0 ? (
-        <SettingsSection title={gt`Choose a project`}>
+        <SettingsSection title={gt`Choose a workspace`}>
           {candidates.map((candidate, index) => (
             <ListChoiceRow
               key={candidate.id}

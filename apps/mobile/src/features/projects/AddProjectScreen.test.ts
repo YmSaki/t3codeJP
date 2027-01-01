@@ -264,7 +264,7 @@ function cloneAction() {
         repositoryName: "repo",
       }),
     ),
-    "Clone project",
+    "Clone workspace",
     true,
   );
   if (!action) throw new Error("Clone action missing");
@@ -464,7 +464,7 @@ describe("local project navigation", () => {
     state.waitForProject.mockReturnValue(projected.promise);
     const submit = findAction(
       renderScreen(() => AddProjectLocalFolderScreen({ environmentId: "environment" })),
-      "Add project",
+      "Add workspace",
     );
     if (!submit) throw new Error("Add project action missing");
     return { created, projected, submit };

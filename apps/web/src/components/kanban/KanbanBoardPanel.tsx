@@ -65,7 +65,7 @@ function KanbanBoardView({
         <div className="flex items-center gap-3">
           <h1 className="text-sm font-semibold text-foreground">{gt`Kanban Board`}</h1>
           <select
-            aria-label={gt`Select project`}
+            aria-label={gt`Select workspace`}
             className="rounded-md border border-border bg-background px-2.5 py-1 text-xs text-foreground"
             value={projectSelectionKey(project)}
             onChange={(event) => onSelectProject(event.target.value)}
@@ -199,7 +199,7 @@ export function KanbanBoardPanel() {
   if (!activeProject) {
     return (
       <div className="flex h-full items-center justify-center p-6 text-sm text-muted-foreground">
-        {gt`No projects available for Kanban board.`}
+        {gt`No workspaces available for Kanban board.`}
       </div>
     );
   }

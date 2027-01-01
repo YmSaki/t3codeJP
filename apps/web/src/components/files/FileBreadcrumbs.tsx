@@ -153,7 +153,7 @@ function BreadcrumbMenuContent(props: {
         ) : children.length === 0 ? (
           <MenuItem disabled>
             {entriesTruncated
-              ? gt`No entries from this folder are available in the partial workspace index.`
+              ? gt`No entries from this folder are available in the partial file index.`
               : gt`This folder is empty.`}
           </MenuItem>
         ) : (
@@ -222,7 +222,7 @@ function BreadcrumbMenuContent(props: {
         <>
           <MenuSeparator />
           <MenuItem disabled>
-            <T>Some workspace entries are not shown.</T>
+            <T>Some entries in the working folder are not shown.</T>
           </MenuItem>
         </>
       ) : null}

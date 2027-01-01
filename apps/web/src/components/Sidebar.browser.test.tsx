@@ -150,8 +150,8 @@ it("keeps the sidebar project filter when adding a project and searches only pro
   );
 
   await screen.getByRole("combobox", { name: /alpha/ }).click();
-  const search = page.getByPlaceholder("Search projects...");
-  const add = page.getByRole("option", { name: "Add project" });
+  const search = page.getByPlaceholder("Search workspaces...");
+  const add = page.getByRole("option", { name: "Add workspace" });
   await expect.element(add).toBeVisible();
   await userEvent.type(search, "add");
   await expect.element(page.getByRole("option", { name: /address/ })).toBeVisible();
@@ -414,7 +414,7 @@ it("hides and restores an environment's threads and drafts from the project pick
   const remoteThread = screen.getByText("Thread 1").first();
   await expect.element(draft).toBeInTheDocument();
   await expect.element(remoteThread).toBeInTheDocument();
-  await screen.getByRole("combobox", { name: "Projects", exact: true }).click();
+  await screen.getByRole("combobox", { name: "Workspaces", exact: true }).click();
   await page.getByRole("button", { name: "All environments" }).click();
   await page.getByRole("checkbox", { name: "Studio" }).click();
   await expect.element(screen.getByText("Thread 0").first()).toBeInTheDocument();
@@ -781,8 +781,8 @@ describe("sidebar render isolation", () => {
 
     const rowRenders = () => vi.mocked(SortableThreadRow).mock.calls.length;
     const beforeOpen = rowRenders();
-    await userEvent.click(screen.getByRole("combobox", { name: "Projects", exact: true }));
-    const searchInput = page.getByPlaceholder("Search projects...");
+    await userEvent.click(screen.getByRole("combobox", { name: "Workspaces", exact: true }));
+    const searchInput = page.getByPlaceholder("Search workspaces...");
     await expect.element(searchInput).toBeVisible();
 
     await vi.waitFor(() => {
@@ -853,8 +853,8 @@ describe("sidebar render isolation", () => {
     ]);
 
     vi.mocked(projectFaviconUrlAtom).mockClear();
-    await userEvent.click(screen.getByRole("combobox", { name: "Projects: project-095" }));
-    const reopenedSearch = page.getByPlaceholder("Search projects...");
+    await userEvent.click(screen.getByRole("combobox", { name: "Workspaces: project-095" }));
+    const reopenedSearch = page.getByPlaceholder("Search workspaces...");
     await expect.element(page.getByText("project-095")).toBeVisible();
     await vi.waitFor(() => expect(requestedMenuProjectCwds().size).toBeGreaterThan(0));
     expect(requestedMenuProjectCwds().has("/projects/project-002")).toBe(false);
@@ -2443,7 +2443,7 @@ it("opens grouped and uncategorized workspace repositories at their scoped route
     </SidebarProvider>,
   );
 
-  await userEvent.click(screen.getByRole("button", { name: "Expand workspace" }));
+  await userEvent.click(screen.getByRole("button", { name: "Expand project" }));
   await userEvent.click(screen.getByRole("button", { name: "Atlas", exact: true }));
   await vi.waitFor(() =>
     expect(screen.router!.state.location.pathname).toBe("/workspaces/mac/atlas"),

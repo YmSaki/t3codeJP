@@ -16,36 +16,36 @@ and leaves it hidden. The sidebar toggle and shortcut still keep it open.
 
 ## Start a thread
 
-On web and desktop, **New thread** opens the project picker when you have more than one
-open project in the default or project-grouped sidebar. Archived projects don't count. **Shift-click** to start in
-the current project, or use a project's own new-thread action. A new thread carries
-your model and mode selections, unless the destination project has its own model default.
-Its branch and workspace mode come from your configured defaults. To continue in
+On web and desktop, **New thread** opens the workspace picker when you have more than one
+open workspace in the default or workspace-grouped sidebar. Archived workspaces don't count. **Shift-click** to start in
+the current workspace, or use a workspace's own new-thread action. A new thread carries
+your model and mode selections, unless the destination workspace has its own model default.
+Its branch and working folder come from your configured defaults. To continue in
 an existing worktree, use **New thread in this worktree** from the branch toolbar.
-While the sidebar is filtered to one project, the sidebar's **New thread** button
-starts the thread in that project instead of asking which project to use.
+While the sidebar is filtered to one workspace, the sidebar's **New thread** button
+starts the thread in that workspace instead of asking which workspace to use.
 
-On mobile, **New thread** starts in the current thread's project, or else in the
-project the thread list is filtered to, or else in the last project you opened
-or chose on that device. If none is available, the project picker opens. Turn
-off **Settings → General → Use last project** to choose a project every time.
-When you pick a project that is on more than one machine, the thread starts on
+On mobile, **New thread** starts in the current thread's workspace, or else in the
+workspace the thread list is filtered to, or else in the last workspace you opened
+or chose on that device. If none is available, the workspace picker opens. Turn
+off **Settings → General → Use last workspace** to choose a workspace every time.
+When you pick a workspace that is on more than one machine, the thread starts on
 a connected one if any is connected.
 
-When you change a new thread's project, T3 Code stays in the current environment
-if that project exists there. Otherwise it selects an environment that has it.
+When you change a new thread's workspace, T3 Code stays in the current environment
+if that workspace exists there. Otherwise it selects an environment that has it.
 
-### Start without a project
+### Start without a workspace
 
-A thread does not need a project. To start one without a project, click **or
-start without a project** under a new thread's heading, pick **No project** from
-the project menu in that heading or from **New thread in...** in the command
-palette, or press `mod+alt+n`. On mobile, pick **No project** from the project
+A thread does not need a workspace. To start one without a workspace, click **or
+start without a workspace** under a new thread's heading, pick **No workspace** from
+the workspace menu in that heading or from **New thread in...** in the command
+palette, or press `mod+alt+n`. On mobile, pick **No workspace** from the workspace
 list. It starts on your current machine; before sending, pick another machine
-from the machine menu to move it there. To move a draft into a project, pick the
-project in the heading.
+from the machine menu to move it there. To move a draft into a workspace, pick the
+workspace in the heading.
 
-Each thread without a project works in its own folder under `~/.t3codejp/scratch` (the
+Each thread without a workspace works in its own folder under `~/.t3codejp/scratch` (the
 `scratch` folder of your T3 data directory), named after its date, the first words
 of its first message, and a short id, like
 `2026-09-25-convert-these-pngs-to-webp-a1b2c3d4`. Deleting a thread keeps its
@@ -53,23 +53,23 @@ folder, so the files the agent wrote stay until you delete them. Branch, worktre
 these folders are not Git repositories. This is unavailable when the data
 directory itself sits inside a Git checkout.
 
-When the work grows into something real, pick **Turn into project** from the
-thread's menu. The thread's folder becomes a project where it is, so nothing
+When the work grows into something real, pick **Turn into workspace** from the
+thread's menu. The thread's folder becomes a workspace where it is, so nothing
 moves and the agent keeps working in the same place. Other threads in that folder
-move with it. Rename the project in its settings, and use **Initialize Git** to
+move with it. Rename the workspace in its settings, and use **Initialize Git** to
 get branch and diff controls.
 
 ### Start in the background
 
 In a desktop browser or the desktop app, press `Cmd+Enter` on macOS or `Ctrl+Enter`
 on Windows and Linux to start a new thread and immediately open another draft. The
-next draft keeps the workspace mode and base branch you selected. With **New
+next draft keeps the working folder and base branch you selected. With **New
 worktree**, each background submission creates its own worktree.
 
 To send the same prompt to several models on web or desktop, **Shift-click** models
 in a new thread's model picker to add or remove them. A regular click returns to a
 single model. Choose a base branch and send. Each selection starts a separate thread
-and worktree while you stay in the new thread composer. This requires a Git project.
+and worktree while you stay in the new thread composer. This requires a Git workspace.
 
 ## Pin and reorder threads
 
@@ -94,7 +94,7 @@ Pinning does not prevent automatic settlement. Settling a thread removes its pin
 
 On web and desktop, drag a thread between sections to change its state. Drag a thread up into
 the pinned section to pin it at the spot you drop it; drag a pinned thread down into the active
-list to unpin it. Drag a thread onto **Settled** to settle it. In project view, the drop target
+list to unpin it. Drag a thread onto **Settled** to settle it. In workspace view, the drop target
 appears while you drag. In List, drag a settled thread into the active list to un-settle it.
 A snoozed thread can be dragged out of the snoozed
 shelf, which wakes it, but threads cannot be dragged into the shelf because snoozing needs a wake
@@ -138,7 +138,7 @@ or when the connected environment needs a server update.
 
 To change how titles are written, add **Thread title instructions** in **Settings → Threads →
 Text generation**, under Advanced, such as a length limit or an identifier to put first. They apply to new and
-regenerated titles. Select a project to give it its own instructions.
+regenerated titles. Select a workspace to give it its own instructions.
 
 Agents connected through T3 Code can use the same server-owned metadata workflow to
 rename a thread, regenerate its title, or link and unlink a pull request. These changes
@@ -149,10 +149,10 @@ open.
 
 On web and desktop, **Needs you and working** above the thread list names every thread that
 waits for your approval or answer, then every thread that is working. Each row shows the status
-and the project, so you can tell them apart without opening a project folder; click a row to
+and the workspace, so you can tell them apart without opening a workspace folder; click a row to
 open the thread. A thread that only waits on background work reads **Waiting** and is never
 listed as needing you. Click the heading to fold the working threads; threads that need you stay
-listed. Snoozed and settled threads are left out, and a project filter applies here too. Each
+listed. Snoozed and settled threads are left out, and a workspace filter applies here too. Each
 thread keeps its usual row further down.
 
 ### Fold working threads (beta)
@@ -172,37 +172,37 @@ On web and desktop this applies to the **List** sidebar layout (see below); turn
 While this is on, the active list is ordered by when each thread last came back to you, so you
 cannot drag or move threads within it. Your saved order returns when you turn it off.
 
-### Group threads by project
+### Group threads by workspace
 
-Open imported conversations from the import results or their project folders.
+Open imported conversations from the import results or their workspace folders.
 With repository grouping enabled, folders and linked worktrees from the same local Git
 repository share a group even when the repository has no remote.
 
-On web and desktop, open a project's sidebar folder to find active and recently settled
+On web and desktop, open a workspace's sidebar folder to find active and recently settled
 conversations. Choose **Show more** to reveal five older conversations at a time in that folder.
 After reaching the end, choose **Show less** to return to the initial view.
-Pinned projects come first. A project that is still open has a folder even if it has no threads.
+Pinned workspaces come first. A workspace that is still open has a folder even if it has no threads.
 Click a folder to open or close it. A closed folder shows its recent thread count and a dot when
-a thread needs you. Use the pen button on a folder to start a thread in that project.
+a thread needs you. Use the pen button on a folder to start a thread in that workspace.
 
 Right-click a folder, or use its **…** button, to see each checkout's thread count, environment,
-and path, and to start a thread, copy a path, pin the project, or open its settings. **Remove
+and path, and to start a thread, copy a path, pin the workspace, or open its settings. **Remove
 from T3 Code…** removes one checkout's entry and its threads after you confirm; the folder and
-files on disk are kept. When a project is on more than one environment, the menu names each one.
+files on disk are kept. When a workspace is on more than one environment, the menu names each one.
 
-Click a workspace in the sidebar to filter the thread list to its projects and open their
-folders. Only the workspace's own checkouts are listed, even when a folder also groups the same
-repository on another environment. Choose **All projects** in the project filter to see everything
-again. The workspace's pen button starts a thread: a workspace with one project opens that
-project's draft, and otherwise you choose a project by its name and environment. A project whose
-environment is offline, or that is no longer in T3 Code, cannot be chosen. Each chosen project
-keeps its own draft, and the composer names its environment before the first send. If the project
-is removed before you send, the draft keeps its text and asks you to choose a project again. The
-gear button opens the workspace's handbook, members, pull requests, and issues.
+Click a project in the sidebar to filter the thread list to its workspaces and open their
+folders. Only the project's own checkouts are listed, even when a folder also groups the same
+repository on another environment. Choose **All workspaces** in the workspace filter to see everything
+again. Use the pen button to start a thread. A project with one workspace opens that
+workspace's draft, and otherwise you choose a workspace by its name and environment. A workspace whose
+environment is offline, or that is no longer in T3 Code, cannot be chosen. Each chosen workspace
+keeps its own draft, and the composer names its environment before the first send. If the workspace
+is removed before you send, the draft keeps its text and asks you to choose a workspace again. The
+gear button opens the project's handbook, members, pull requests, and issues.
 
-To add a project to a workspace, drag its folder heading onto the workspace in the sidebar.
+To add a workspace to a project, drag its folder heading onto the project in the sidebar.
 If the folder groups several checkouts, choose which checkout to add. To add a checkout on another machine,
-[link that machine from the environment that owns the workspace](remote-access.md#link-another-environment) first.
+[link that machine from the environment that owns the project](remote-access.md#link-another-environment) first.
 
 Drag an active thread within its folder to reorder it. With the keyboard, focus the
 thread and press **Shift+F10** or the **Menu** key, then choose **Move up** or
@@ -211,8 +211,8 @@ a thread onto the composer to mention it.
 
 Pinned threads stay above the folders, and Snoozed stays below them.
 For one list with the Working section, choose **Settings → General → Sidebar layout → List**.
-In List, filter by project to open **All conversations** for that project. Projects without
-threads also appear under **Uncategorized Repositories**, with the same project menu. Each
+In List, filter by workspace to open **All conversations** for that workspace. Workspaces without
+threads also appear under **Uncategorized Repositories**, with the same workspace menu. Each
 device keeps its own layout choice.
 
 ## Settle finished work
@@ -225,16 +225,16 @@ Manually settling an idle thread dismisses unanswered async questions without
 sending an answer or restarting the agent. Settling also closes the thread's
 terminals that wait at an idle prompt, and keeps their output. A terminal that
 runs a command, such as a dev server, stays open unless its action has **Stop this action
-when the thread settles** enabled in Settings > Projects > Actions. You can also set
+when the thread settles** enabled in Settings > Workspaces > Actions. You can also set
 `"stopOnSettle": true` on a `t3.json` action and import it there. Start the command through
 that action so T3 can stop its terminal and child processes. Commands started through an
 agent's own shell tools are managed by the provider.
 
 To reclaim disk space from settled work, turn on **Run in the thread's worktree when the
-thread settles** for one of the project's actions, or set `"runOnSettle": true` on a
+thread settles** for one of the workspace's actions, or set `"runOnSettle": true` on a
 `t3.json` script, for example `cargo clean`. It runs each time a thread in its own
 worktree settles, manually or automatically, even if a terminal there still runs a
-command such as a dev server. Threads in the project's main checkout skip it. Its terminal
+command such as a dev server. Threads in the workspace's main checkout skip it. Its terminal
 closes when the command succeeds and stays open when it fails.
 
 On web and desktop, press a thread's **Settle** button and drag up or down to
@@ -299,7 +299,7 @@ take notes mid-turn, a finding stays under the conversation until a turn can tak
 ## Find and reference work
 
 On web and desktop, open the command palette with `Cmd/Ctrl+K` to search threads
-across connected environments by title, branch, pull request, or project.
+across connected environments by title, branch, pull request, or workspace.
 Threads you open often or recently rank higher, and for three weeks the thread
 you last picked for a query ranks higher when you type that query again.
 Threads whose messages contain all your words appear below, under **In
@@ -344,7 +344,7 @@ limit**. If the continuation fails, the thread shows why; open it and send a
 message to continue by hand. A continuation can only run on the provider that
 stopped, so switching the thread to another provider cancels a scheduled resume
 and the thread says so. Switch back and choose **Resume at reset** to schedule it again.
-If the provider is turned off for the project when the reset arrives, the scheduled resume is
+If the provider is turned off for the workspace when the reset arrives, the scheduled resume is
 cancelled the same way; turn the provider back on, then resume the thread or send a message.
 If it stops on a usage limit again, the same choices and settings apply to the new stop.
 
@@ -383,7 +383,7 @@ access to the environment and is not available on Windows.
 
 To choose what the thread details card shows, right-click the card or open
 **Settings → Appearance → Thread details**. Hidden rows keep their keyboard
-shortcuts, such as Open in editor and project scripts. **Reset to default** brings
+shortcuts, such as Open in editor and workspace scripts. **Reset to default** brings
 back the standard rows.
 
 ## Open a thread beside the one you are in
@@ -464,12 +464,12 @@ question and answer when the thread wakes; the question stays unanswered.
 
 ## Move a thread on the same machine
 
-Choose **Move to project…** from an idle thread's menu or the command palette. The thread keeps its conversation and link. The next message runs in the destination project folder. Files stay in the folder where you left them.
+Choose **Move to workspace…** from an idle thread's menu or the command palette. The thread keeps its conversation and link. The next message runs in the destination workspace folder. Files stay in the folder where you left them.
 
-If a turn fails because its workspace folder is missing, T3 pauses sending and shows recovery options at the end of the conversation. If you restore the folder yourself, use **Check again** to re-enable sending.
+If a turn fails because its working folder is missing, T3 pauses sending and shows recovery options at the end of the conversation. If you restore the folder yourself, use **Check again** to re-enable sending.
 
-- **Change project folder** opens the folder picker on the thread's machine. Threads that use the project folder pick up the new path. For a thread in a missing worktree, **Choose folder** changes that thread's workspace.
-- **Continue without project** moves only this thread to an empty folder managed by T3 Code. Use **Move to project…** when you want to attach it to a project again.
+- **Change workspace folder** opens the folder picker on the thread's machine. Threads that use the workspace folder pick up the new path. For a thread in a missing worktree, **Choose folder** changes that thread's working folder.
+- **Continue without workspace** moves only this thread to an empty folder managed by T3 Code. Use **Move to workspace…** when you want to attach it to a workspace again.
 
 ## Pop a thread out into its own window (beta)
 

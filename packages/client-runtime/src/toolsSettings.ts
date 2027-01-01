@@ -582,14 +582,14 @@ export function mcpServerNoteCopy(
       return {
         label: msg({ context: "MCP server authenticates via custom HTTP headers" })`Uses headers`,
         detail: project
-          ? msg("Uses the headers set here. Every agent in this project gets it.")
+          ? msg("Uses the headers set here. Every agent in this workspace gets it.")
           : msg("Uses the headers set here. Every agent gets it."),
       };
     case "no-sign-in":
       return {
         label: msg({ context: "MCP server needs no OAuth sign-in" })`No sign-in`,
         detail: project
-          ? msg("Needs no sign-in. Every agent in this project gets it.")
+          ? msg("Needs no sign-in. Every agent in this workspace gets it.")
           : msg("Needs no sign-in. Every agent gets it."),
       };
     case "local":

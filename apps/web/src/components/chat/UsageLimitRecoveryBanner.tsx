@@ -115,7 +115,9 @@ function usageLimitRecoveryBannerItem(
     cancelledReason === "provider_changed"
       ? resolve(msg("Auto-resume cancelled because the provider changed"))
       : cancelledReason === "provider_disabled"
-        ? resolve(msg("Auto-resume cancelled because the provider is turned off for this project"))
+        ? resolve(
+            msg("Auto-resume cancelled because the provider is turned off for this workspace"),
+          )
         : props.isRetry && displayPassed
           ? resolve(msg("Waiting to retry"))
           : formattedTime !== null

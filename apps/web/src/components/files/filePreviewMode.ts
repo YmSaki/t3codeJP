@@ -28,12 +28,12 @@ export function filePreviewReadErrorMessage(
     case "binary_file":
       return resolve(msg("The file is binary and cannot be displayed as text."));
     case "workspace_path_outside_root":
-      return resolve(msg("The requested path is outside the workspace."));
+      return resolve(msg("The requested path is outside the working folder."));
     case "resolved_path_outside_root":
-      return resolve(msg("The path resolves to a location outside the workspace."));
+      return resolve(msg("The path resolves to a location outside the working folder."));
     case "operation_failed":
       return error.operation === "realpath-workspace-root"
-        ? resolve(msg("The workspace folder could not be accessed."))
+        ? resolve(msg("The working folder could not be accessed."))
         : resolve(
             msg("The file could not be accessed or read. It may be missing or inaccessible."),
           );

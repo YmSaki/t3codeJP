@@ -26,7 +26,7 @@ import type { M } from "gt-i18n";
 
 // Contracts decides each stage's English label; this table only makes that text translatable.
 const WORKTREE_SETUP_STAGE_LABELS: Readonly<Record<string, string>> = {
-  "Check project and base branch": msg("Check project and base branch"),
+  "Check project and base branch": msg("Check workspace and base branch"),
   "Fetch base branch": msg("Fetch base branch"),
   "Check out files": msg("Check out files"),
   "Init submodules": msg("Init submodules"),
@@ -56,7 +56,7 @@ export function systemNoticeLabel(message: string, resolve: M = mSource): string
   return message === CHECKPOINT_TOO_LARGE_NOTICE
     ? resolve(
         msg(
-          "Checkpoint skipped: over 256 MB of new data in a project folder. Its changes in this turn can't be shown as a diff, and a rewind may not restore it. To save checkpoints again, add large build or cache folders to .gitignore.",
+          "Checkpoint skipped: over 256 MB of new data in a workspace folder. Its changes in this turn can't be shown as a diff, and a rewind may not restore it. To save checkpoints again, add large build or cache folders to .gitignore.",
         ),
       )
     : message;
@@ -155,7 +155,7 @@ export function providerRuntimeModeLimitMessage(
     case "user-settings":
       return resolve(msg("Your Claude settings turn auto mode off."));
     case "project-settings":
-      return resolve(msg("This project's Claude settings turn auto mode off."));
+      return resolve(msg("This workspace's Claude settings turn auto mode off."));
     case "settings":
       return resolve(msg("Claude's settings turn auto mode off."));
   }
@@ -191,7 +191,7 @@ function managedCapabilityDeniedMessage(
       );
     case "worktreeLayoutCommands":
       return resolve(
-        msg`${{ organization }}'s policy does not allow project worktree layout commands.`,
+        msg`${{ organization }}'s policy does not allow workspace worktree layout commands.`,
       );
   }
 }

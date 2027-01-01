@@ -98,7 +98,7 @@ test(
       await screen.getByText("Publish the release notes", { exact: true }).waitFor();
       await screen.getByRole("button", "Link to thread", { exact: true }).tap();
       const picker = screen.getByRole("dialog", "Link issue to a thread");
-      await picker.getByPlaceholder("Search threads or projects...").fill(olderTitle);
+      await picker.getByPlaceholder("Search threads or workspaces...").fill(olderTitle);
       try {
         await expect(
           picker.getByText(/Threads on other environments can't be linked here/),

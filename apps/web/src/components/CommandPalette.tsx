@@ -345,7 +345,7 @@ function openIntentView(
     case "new-thread-in":
       return {
         addonIcon: <SquarePenIcon className={ADDON_ICON_CLASS} />,
-        groups: [{ value: NEW_THREAD_IN_GROUP, label: resolve(msg("Projects")), items: [] }],
+        groups: [{ value: NEW_THREAD_IN_GROUP, label: resolve(msg("Workspaces")), items: [] }],
       };
     case "change-theme":
       return {
@@ -391,7 +391,7 @@ export function CommandPaletteDialog(props: {
           props.mode === "files"
             ? gt`File picker`
             : props.mode === "content"
-              ? gt`Search project contents`
+              ? gt`Search workspace contents`
               : gt`Command palette`
         }
         className={cn("overflow-hidden", props.mode === "content" && "h-105")}
@@ -1149,7 +1149,7 @@ function OpenCommandPaletteDialog(props: {
         scratchTargetEnvironmentId === null
           ? null
           : {
-              title: gt`No project`,
+              title: gt`No workspace`,
               shortcutCommand: "chat.newWithoutProject",
               run: () => startScratchThread(scratchTargetEnvironmentId),
             },
@@ -1354,7 +1354,7 @@ function OpenCommandPaletteDialog(props: {
         kind: "action",
         value: `action:add-project:${environmentId}:new`,
         searchTerms: ["new project", "create", "empty", "repository", "git init"],
-        title: gt`New project`,
+        title: gt`New workspace`,
         description: gt`Start a new Git repository from a name`,
         icon: <FolderGit2Icon className={ITEM_ICON_CLASS} />,
         keepOpen: true,
@@ -1555,7 +1555,7 @@ function OpenCommandPaletteDialog(props: {
                 value: "action:add-project:connect-environment",
                 searchTerms: ["connect", "environment", "connection", "settings"],
                 title: gt`Connect an environment`,
-                description: gt`No connected environment can add a project`,
+                description: gt`No connected environment can add a workspace`,
                 icon: <SettingsIcon className={ITEM_ICON_CLASS} />,
                 keepOpen: true,
                 run: async () => {
@@ -1629,7 +1629,7 @@ function OpenCommandPaletteDialog(props: {
       title: gt`New thread in...`,
       icon: <SquarePenIcon className={ITEM_ICON_CLASS} />,
       addonIcon: <SquarePenIcon className={ADDON_ICON_CLASS} />,
-      groups: [{ value: NEW_THREAD_IN_GROUP, label: gt`Projects`, items: projectThreadItems }],
+      groups: [{ value: NEW_THREAD_IN_GROUP, label: gt`Workspaces`, items: projectThreadItems }],
     });
   }
 
@@ -1638,7 +1638,7 @@ function OpenCommandPaletteDialog(props: {
       kind: "action",
       value: "action:new-thread-without-project",
       searchTerms: ["new thread", "no project", "without project", "none", "chat"],
-      title: gt`New thread without a project`,
+      title: gt`New thread without a workspace`,
       icon: <MessageSquareDashedIcon className={ITEM_ICON_CLASS} />,
       shortcutCommand: "chat.newWithoutProject",
       run: () => startScratchThread(scratchTargetEnvironmentId),
@@ -1913,7 +1913,7 @@ function OpenCommandPaletteDialog(props: {
     kind: "action",
     value: "action:search-project-contents",
     searchTerms: ["search project", "find in files", "grep", "content search", "text search"],
-    title: gt`Search project contents`,
+    title: gt`Search workspace contents`,
     icon: <TextSearchIcon className={ITEM_ICON_CLASS} />,
     keepOpen: true,
     shortcutCommand: "projectSearch.toggle",
@@ -1927,7 +1927,7 @@ function OpenCommandPaletteDialog(props: {
       kind: "action",
       value: "action:new-project",
       searchTerms: ["new project", "create project", "empty", "repository", "repo", "git init"],
-      title: gt`New project`,
+      title: gt`New workspace`,
       icon: <FolderGit2Icon className={ITEM_ICON_CLASS} />,
       keepOpen: true,
       run: async () => {
@@ -1958,7 +1958,7 @@ function OpenCommandPaletteDialog(props: {
       "url",
       "environment",
     ],
-    title: gt`Add project`,
+    title: gt`Add workspace`,
     icon: <FolderPlusIcon className={ITEM_ICON_CLASS} />,
     keepOpen: true,
     run: async () => {
@@ -1993,12 +1993,12 @@ function OpenCommandPaletteDialog(props: {
   actionItems.push({
     kind: "action",
     value: "action:toggle-boring-sidebar",
-    title: boringSidebarEnabled ? gt`List threads without folders` : gt`Group threads by project`,
+    title: boringSidebarEnabled ? gt`List threads without folders` : gt`Group threads by workspace`,
     searchTerms: [
       "toggle boring sidebar",
       "group by project",
       "project folders",
-      gt`Group threads by project`,
+      gt`Group threads by workspace`,
     ],
     icon: <FolderIcon className={ITEM_ICON_CLASS} />,
     run: () => updateClientSettings({ sidebarLayout: boringSidebarEnabled ? "list" : "projects" }),
@@ -2163,7 +2163,7 @@ function OpenCommandPaletteDialog(props: {
       value: `action:workspace:${metaProject.id}`,
       searchTerms: ["workspace", "meta-project", "meta project", metaProject.title],
       title: metaProject.title,
-      description: gt`Workspace`,
+      description: gt`Project`,
       icon: (
         <Badge variant={appearance.color} size="sm">
           <MetaProjectIcon icon={appearance.icon} className="size-3" />
@@ -2232,7 +2232,7 @@ function OpenCommandPaletteDialog(props: {
       kind: "action",
       value: "action:project-pin",
       searchTerms: ["pin", "unpin", "project", "favorite"],
-      title: currentProjectGroup.pinned ? gt`Unpin project` : gt`Pin project`,
+      title: currentProjectGroup.pinned ? gt`Unpin workspace` : gt`Pin workspace`,
       description: currentProjectGroup.displayName,
       icon: currentProjectGroup.pinned ? (
         <PinOffIcon className={ITEM_ICON_CLASS} />
@@ -2260,7 +2260,7 @@ function OpenCommandPaletteDialog(props: {
         "remove",
         "t3.json",
       ],
-      title: gt`Project settings`,
+      title: gt`Workspace settings`,
       description: contextualProjectGroup.displayName,
       icon: <FolderIcon className={ITEM_ICON_CLASS} />,
       run: async () => {
@@ -2291,7 +2291,7 @@ function OpenCommandPaletteDialog(props: {
             ? [
                 {
                   value: NEW_THREAD_IN_GROUP,
-                  label: gt`Projects`,
+                  label: gt`Workspaces`,
                   // Every project archived and no "No project" home leaves only adding one.
                   items: projectThreadItems.length > 0 ? projectThreadItems : [addProjectAction],
                 },
@@ -2405,7 +2405,7 @@ function OpenCommandPaletteDialog(props: {
       toastManager.add(
         stackedThreadToast({
           type: "error",
-          title: gt`Failed to add project`,
+          title: gt`Failed to add workspace`,
           description: messages(projectPathWhitespaceMessage),
         }),
       );
@@ -2473,7 +2473,7 @@ function OpenCommandPaletteDialog(props: {
       toastManager.add(
         stackedThreadToast({
           type: "error",
-          title: gt`Failed to add project`,
+          title: gt`Failed to add workspace`,
           description: gt`Windows-style paths are only supported on Windows.`,
         }),
       );
@@ -2484,8 +2484,8 @@ function OpenCommandPaletteDialog(props: {
       toastManager.add(
         stackedThreadToast({
           type: "error",
-          title: gt`Failed to add project`,
-          description: gt`Relative paths require an active project.`,
+          title: gt`Failed to add workspace`,
+          description: gt`Relative paths require an active workspace.`,
         }),
       );
       return;
@@ -2505,7 +2505,7 @@ function OpenCommandPaletteDialog(props: {
           environmentId: existing.environmentId,
           input: { projectId: existing.id, archived: false },
         }).then((result) =>
-          reportProjectFailure(gt`Failed to unarchive project`, result, messages),
+          reportProjectFailure(gt`Failed to unarchive workspace`, result, messages),
         );
       }
       if (await moveDraftToAddedProject(existing, router.latestLocation.pathname)) {
@@ -2535,7 +2535,7 @@ function OpenCommandPaletteDialog(props: {
           toastManager.add(
             stackedThreadToast({
               type: "error",
-              title: gt`Failed to open project`,
+              title: gt`Failed to open workspace`,
               description: thrownErrorMessage(error, messages) ?? gt`An error occurred.`,
             }),
           );
@@ -2550,8 +2550,8 @@ function OpenCommandPaletteDialog(props: {
       toastManager.add(
         stackedThreadToast({
           type: "error",
-          title: gt`Cannot add project`,
-          description: gt`This connection cannot add projects.`,
+          title: gt`Cannot add workspace`,
+          description: gt`This connection cannot add workspaces.`,
         }),
       );
       return;
@@ -2575,7 +2575,7 @@ function OpenCommandPaletteDialog(props: {
         toastManager.add(
           stackedThreadToast({
             type: "error",
-            title: gt`Failed to add project`,
+            title: gt`Failed to add workspace`,
             description: thrownErrorMessage(error, messages) ?? gt`An error occurred.`,
           }),
         );
@@ -2595,7 +2595,7 @@ function OpenCommandPaletteDialog(props: {
       toastManager.add(
         stackedThreadToast({
           type: "error",
-          title: gt`Failed to add project`,
+          title: gt`Failed to add workspace`,
           description: thrownErrorMessage(error, messages) ?? gt`An error occurred.`,
         }),
       );
@@ -2641,14 +2641,14 @@ function OpenCommandPaletteDialog(props: {
       if (result._tag === "Failure") {
         const message =
           thrownErrorMessage(squashAtomCommandFailure(result), messages) ??
-          gt`Could not change the workspace.`;
+          gt`Could not change the working folder.`;
         if (isCurrent()) {
           setWorkspaceFolderError(message);
         } else {
           toastManager.add(
             stackedThreadToast({
               type: "error",
-              title: gt`Could not change the workspace.`,
+              title: gt`Could not change the working folder.`,
               description: message,
             }),
           );
@@ -2659,8 +2659,8 @@ function OpenCommandPaletteDialog(props: {
         type: "success",
         title:
           workspaceFolder.mode === "project-directory"
-            ? gt`Project folder updated`
-            : gt`Thread workspace updated`,
+            ? gt`Workspace folder updated`
+            : gt`Thread working folder updated`,
       });
       close();
       return;
@@ -2852,7 +2852,7 @@ function OpenCommandPaletteDialog(props: {
         stackedThreadToast({
           type: "error",
           title: gt`Clone unavailable`,
-          description: gt`This connection needs permission to write source control and add projects.`,
+          description: gt`This connection needs permission to write source control and add workspaces.`,
         }),
       );
       return;
@@ -2875,7 +2875,7 @@ function OpenCommandPaletteDialog(props: {
         stackedThreadToast({
           type: "error",
           title: gt`Clone failed`,
-          description: gt`Relative paths require an active project.`,
+          description: gt`Relative paths require an active workspace.`,
         }),
       );
       return;
@@ -2965,7 +2965,7 @@ function OpenCommandPaletteDialog(props: {
       toastManager.add(
         stackedThreadToast({
           type: "error",
-          title: gt`Failed to open project`,
+          title: gt`Failed to open workspace`,
           description: thrownErrorMessage(error, messages) ?? gt`An error occurred.`,
         }),
       );
@@ -3101,7 +3101,7 @@ function OpenCommandPaletteDialog(props: {
               kind: "action",
               value: "new-project:existing",
               searchTerms: [],
-              title: gt`Add existing project`,
+              title: gt`Add existing workspace`,
               description: gt`Open a folder or clone a repository`,
               icon: <FolderPlusIcon className={ITEM_ICON_CLASS} />,
               titleTrailingContent: (
@@ -3200,9 +3200,9 @@ function OpenCommandPaletteDialog(props: {
     workspaceFolder !== null
       ? gt`Choose a workspace folder`
       : newProjectFlow !== null
-        ? gt`Project name`
+        ? gt`Workspace name`
         : isAddProjectSourceChoice
-          ? gt`Add project`
+          ? gt`Add workspace`
           : (remoteProjectInputPlaceholder(addProjectCloneFlow, messages) ??
             getCommandPaletteInputPlaceholder(paletteMode, messages));
   const isSubmenu = paletteMode === "submenu" || paletteMode === "submenu-browse";
@@ -3601,7 +3601,7 @@ function OpenCommandPaletteDialog(props: {
         toastManager.add(
           stackedThreadToast({
             type: "error",
-            title: gt`Could not add WSL project`,
+            title: gt`Could not add WSL workspace`,
             description: gt`Start the matching WSL backend, then choose the folder again.`,
           }),
         );
@@ -3662,12 +3662,12 @@ function OpenCommandPaletteDialog(props: {
   const submitButtonId = useId();
   const browseSubmitLabel =
     isCloneDestinationStep && !canCloneProject
-      ? gt`This connection needs permission to write source control and add projects.`
+      ? gt`This connection needs permission to write source control and add workspaces.`
       : canCreateProject
         ? `${submitActionLabel} (${addShortcutLabel})`
         : workspaceFolder !== null
           ? gt`This connection cannot change threads.`
-          : gt`This connection cannot add projects.`;
+          : gt`This connection cannot add workspaces.`;
   const inputAccessory =
     newProjectFlow !== null ? (
       <CommandPaletteSubmitButton
@@ -3884,10 +3884,10 @@ function OpenCommandPaletteDialog(props: {
             : addProjectCloneFlow?.step === "confirm"
               ? { emptyStateMessage: gt`Choose a destination path and press Enter to clone.` }
               : relativePathNeedsActiveProject
-                ? { emptyStateMessage: gt`Relative paths require an active project.` }
+                ? { emptyStateMessage: gt`Relative paths require an active workspace.` }
                 : willCreateProjectPath
                   ? {
-                      emptyStateMessage: gt`Press Enter to create this folder and add it as a project.`,
+                      emptyStateMessage: gt`Press Enter to create this folder and add it as a workspace.`,
                     }
                   : isThreadSearchPending
                     ? { emptyStateMessage: gt`Searching thread messages…` }

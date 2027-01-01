@@ -949,7 +949,7 @@ function ConfiguredCloudLinkRow({
             signedOut
               ? gt`Sign in to send activity to mobile notifications and Live Activities.`
               : publishingRelayHost
-                ? gt`This environment will share project and thread titles, model names, activity status, and environment and thread IDs with ${{ relay: publishingRelayHost }}.`
+                ? gt`This environment will share workspace and thread titles, model names, activity status, and environment and thread IDs with ${{ relay: publishingRelayHost }}.`
                 : gt`Relay URL is not configured.`
           }
           managed={connectDenial}

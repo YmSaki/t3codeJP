@@ -765,7 +765,7 @@ export default function DiffPanel({
     refreshPreviewQuery();
   };
 
-  const threadFolderName = activeProject?.title ?? gt`Project folder`;
+  const threadFolderName = activeProject?.title ?? gt`Workspace folder`;
   const gitDiff = selectedGitSource?.diff;
 
   const toolCallPreview =
@@ -1975,7 +1975,7 @@ export default function DiffPanel({
         </div>
       ) : !isGitRepo && !hasRepositoryChanges && !toolCallSelection ? (
         <div className="flex flex-1 items-center justify-center px-5 text-center text-xs text-muted-foreground/70">
-          <T>Turn diffs are unavailable because this project is not a git repository.</T>
+          <T>Turn diffs are unavailable because this workspace is not a git repository.</T>
         </div>
       ) : selectedRunId !== null && orderedTurnDiffSummaries.length === 0 ? (
         <div className="flex flex-1 items-center justify-center px-5 text-center text-xs text-muted-foreground/70">

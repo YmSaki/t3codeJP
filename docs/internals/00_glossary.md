@@ -5,6 +5,12 @@ Shared vocabulary across T3 Code. Architecture and lifecycle constraints belong 
 
 ## Workspace and conversation
 
+In the UI, **Project** means the managing environment’s `MetaProject`. It groups workspaces by
+environment and project ID and owns the shared instructions. **Workspace** means the internal
+`Project` below, registered on one environment. Its folder can contain zero or more Git repositories.
+A thread’s **working folder** can be its workspace root, a separate worktree or task folder, or a
+scratch directory. The labels do not change identifiers, stored records, RPC, MCP or CLI names.
+
 | Term           | Meaning                                                                                           |
 | -------------- | ------------------------------------------------------------------------------------------------- |
 | Environment    | One running server and the machine, credentials, workspace access, and state it owns.             |

@@ -354,12 +354,12 @@ function RepositoryActionsMenu(props: {
         {pinned !== null ? (
           <MenuItem onClick={() => actions.setPinned(repository, !pinned)}>
             {pinned ? <PinOffIcon /> : <PinIcon />}
-            {pinned ? <T>Unpin project</T> : <T>Pin project</T>}
+            {pinned ? <T>Unpin workspace</T> : <T>Pin workspace</T>}
           </MenuItem>
         ) : null}
         <MenuItem onClick={() => actions.openSettings(repository)}>
           <SettingsIcon />
-          <T>Project settings</T>
+          <T>Workspace settings</T>
         </MenuItem>
         {canRemove ? (
           <>
@@ -501,7 +501,7 @@ function MetaProjectNodeRow(props: {
         <Button
           size="icon-tiny"
           variant="ghost"
-          aria-label={props.expanded ? gt`Collapse workspace` : gt`Expand workspace`}
+          aria-label={props.expanded ? gt`Collapse project` : gt`Expand project`}
           onClick={props.onToggle}
         >
           {props.expanded ? (
@@ -552,7 +552,7 @@ function MetaProjectNodeRow(props: {
             <Button
               size="icon-tiny"
               variant="ghost"
-              aria-label={gt`Edit Meta-Project`}
+              aria-label={gt`Edit Project`}
               onClick={() => props.onEditMetaProject?.(metaId)}
             >
               <PencilIcon className="size-3" />
@@ -574,7 +574,7 @@ function MetaProjectNodeRow(props: {
 
           {props.node.repositories.length === 0 ? (
             <p className="px-2 py-1 text-xs text-muted-foreground">
-              <T>Drag a repository here to group it.</T>
+              <T>Drag a workspace here to group it.</T>
             </p>
           ) : (
             props.node.repositories.map((repo) => (
@@ -614,15 +614,15 @@ export function MetaProjectSidebarSection(props: MetaProjectSidebarSectionProps)
   const counts = summarizeMetaProjectCounts(visibleTree);
 
   return (
-    <section aria-label={gt`Meta-Projects`} className="space-y-2">
+    <section aria-label={gt`Projects`} className="space-y-2">
       <div className="flex items-center justify-between px-2">
         <span className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-          <T>Workspaces</T>
+          <T>Projects</T>
         </span>
         <Button
           size="icon-tiny"
           variant="ghost"
-          aria-label={gt`Create Meta-Project`}
+          aria-label={gt`Create Project`}
           onClick={props.onCreateMetaProject}
         >
           <PlusIcon className="size-3.5" />
@@ -631,19 +631,19 @@ export function MetaProjectSidebarSection(props: MetaProjectSidebarSectionProps)
 
       {treeQuery.isPending && treeQuery.data === null ? (
         <p className="px-2 py-1 text-xs text-muted-foreground">
-          <T>Loading workspaces...</T>
+          <T>Loading projects...</T>
         </p>
       ) : null}
 
       {visibleTree.metaProjects.length === 0 && !treeQuery.isPending ? (
         <div className="rounded-lg border border-dashed border-border px-2.5 py-2 text-xs text-muted-foreground">
           <p>
-            <T>No workspaces yet.</T>
+            <T>No projects yet.</T>
           </p>
           {props.onCreateMetaProject !== undefined ? (
             <Button size="xs" variant="ghost" className="mt-1" onClick={props.onCreateMetaProject}>
               <PlusIcon className="size-3" />
-              <T>New Workspace</T>
+              <T>New Project</T>
             </Button>
           ) : null}
         </div>

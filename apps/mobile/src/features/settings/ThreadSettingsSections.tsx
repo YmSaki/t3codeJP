@@ -66,7 +66,7 @@ export function SettingsLabsRouteScreen() {
           <SettingsSection title={gt`Sidebar`}>
             <SettingsSwitchRow
               icon="folder"
-              label={gt`Boring sidebar (group by project)`}
+              label={gt`Boring sidebar (group by workspace)`}
               value={boringSidebarEnabled}
               onValueChange={(value) => {
                 void savePreferences({ boringSidebarEnabled: value });
@@ -80,7 +80,7 @@ export function SettingsLabsRouteScreen() {
             />
           </SettingsSection>
           <Text className="px-2 text-sm text-foreground-muted">
-            {gt`Group sidebar threads into project folders. Pinned threads stay on top, and Snoozed and Settled stay below the folders.`}
+            {gt`Group sidebar threads into workspace folders. Pinned threads stay on top, and Snoozed and Settled stay below the folders.`}
           </Text>
         </View>
         <View className="gap-3">
@@ -380,8 +380,8 @@ export function NewThreadSettingsSection() {
     <SettingsSection title={gt`New threads`}>
       <SettingsSwitchRow
         icon="square.and.pencil"
-        label={gt`Use last project`}
-        subtitle={gt`Start new threads in the last project you used on this device.`}
+        label={gt`Use last workspace`}
+        subtitle={gt`Start new threads in the last workspace you used on this device.`}
         value={useLastProject}
         onValueChange={(value) => {
           void savePreferences({ useLastProjectForNewThreads: value });

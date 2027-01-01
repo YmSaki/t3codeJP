@@ -230,7 +230,7 @@ describe("ConnectOnboardingDialog", () => {
     await expect
       .element(
         page.getByText(
-          /Send project and thread titles, model names, activity status, and environment and thread IDs to relay\.example\.test/,
+          /Send workspace and thread titles, model names, activity status, and environment and thread IDs to relay\.example\.test/,
         ),
       )
       .toBeInTheDocument();

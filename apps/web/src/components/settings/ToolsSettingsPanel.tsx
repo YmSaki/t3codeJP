@@ -220,7 +220,7 @@ function ToolsSections({ environmentId }: { readonly environmentId: EnvironmentI
   const editDisabledReason =
     writeDisabledReason ??
     (canManage && projectScoped
-      ? gt`These servers apply to the whole environment. Select All projects to change them.`
+      ? gt`These servers apply to the whole environment. Select All workspaces to change them.`
       : undefined);
   const policy = useManagedPolicy(environmentId);
   // A locked server keeps its sign-in too: removing it would sign out, then fail to save.
@@ -331,10 +331,10 @@ function ToolsSections({ environmentId }: { readonly environmentId: EnvironmentI
               ? { onEdit: (name, config) => servers.edit(name, config, project.id) }
               : {})}
             sectionId={`project-mcp-servers-${project.id}`}
-            title={gt`This project's servers`}
+            title={gt`This workspace's servers`}
             description={
               <>
-                <T>Only agents working in this project get these.</T>
+                <T>Only agents working in this workspace get these.</T>
                 {projects.length > 1 ? (
                   <span className="block truncate font-mono text-xs">{project.workspaceRoot}</span>
                 ) : null}

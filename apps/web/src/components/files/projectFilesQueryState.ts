@@ -233,7 +233,7 @@ function failureCause<A>(result: AsyncResult.AsyncResult<A, unknown>): unknown {
 
 function errorMessage(cause: unknown, resolve: MessageResolver): string | null {
   if (cause === null) return null;
-  return thrownErrorMessage(cause, resolve) ?? resolve(msg("Workspace query failed."));
+  return thrownErrorMessage(cause, resolve) ?? resolve(msg("Working folder query failed."));
 }
 
 const isProjectReadFileError = Schema.is(ProjectReadFileError);

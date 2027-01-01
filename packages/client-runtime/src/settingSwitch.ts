@@ -44,7 +44,7 @@ function blockedReason(
       (key) => !PROJECT_SCOPED_SERVER_SETTING_KEYS.includes(key as ProjectScopedServerSettingKey),
     )
   ) {
-    return msg("Select All projects to change");
+    return msg("Select All workspaces to change");
   }
   const policy = environment.serverConfig.managedPolicy;
   if (policy !== undefined && keys.some((key) => isManagedSettingPath(policy, key))) {

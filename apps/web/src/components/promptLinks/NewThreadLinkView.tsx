@@ -196,7 +196,7 @@ export function NewThreadLinkView({ link }: { readonly link: NewThreadLink }) {
       openedLinkKeys.delete(locationKey);
       setState({
         status: "failed",
-        message: gt`None of your machines can start a thread without a project right now.`,
+        message: gt`None of your machines can start a thread without a workspace right now.`,
       });
       return;
     }
@@ -272,7 +272,7 @@ export function NewThreadLinkView({ link }: { readonly link: NewThreadLink }) {
     if (project === null) {
       setState({
         status: "failed",
-        message: gt`The clone started, but its project did not appear.`,
+        message: gt`The clone started, but its workspace did not appear.`,
       });
       return;
     }
@@ -390,13 +390,13 @@ export function NewThreadLinkView({ link }: { readonly link: NewThreadLink }) {
       return (
         <LinkPage
           title={gt`You don't have ${{ repository: name }}`}
-          description={gt`Clone it to work on it here, or start without a project.`}
+          description={gt`Clone it to work on it here, or start without a workspace.`}
         >
           <Button size="sm" onClick={() => void cloneRepository(state.repository)}>
             {gt`Clone ${{ repository: name }}`}
           </Button>
           <Button size="sm" variant="outline" onClick={openWithoutProject}>
-            <T>Use without project</T>
+            <T>Use without workspace</T>
           </Button>
         </LinkPage>
       );
@@ -438,7 +438,7 @@ function PullRequestLinkCheckout({
   return (
     <LinkPage
       title={gt`Check out ${{ pullRequest: `${promptLinkRepositoryName(repository)}#${number}` }}?`}
-      description={gt`This puts the pull request's code in a new worktree and runs your project's setup script on it.`}
+      description={gt`This puts the pull request's code in a new worktree and runs your workspace's setup script on it.`}
     >
       <Button
         size="sm"
