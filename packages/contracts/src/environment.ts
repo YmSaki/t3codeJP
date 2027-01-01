@@ -283,6 +283,7 @@ export const ExecutionEnvironmentCapabilities = Schema.Struct({
   wrappedHistory: Schema.optionalKey(Schema.Boolean),
   htmlPreviewTheme: Schema.optionalKey(Schema.Boolean),
   chromeExtensionPairing: Schema.optionalKey(Schema.Boolean),
+  chromeExtensionControl: Schema.optionalKey(Schema.Boolean),
   /** Publishes a pull request refresh when linked-thread answers change; older servers need polling. */
   linkedThreadRefreshes: Schema.optionalKey(Schema.Boolean),
   /** Honors the `agentFeedback` setting; older servers drop it, so hide its switch where absent. */

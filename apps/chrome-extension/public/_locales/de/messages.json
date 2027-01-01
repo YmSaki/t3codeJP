@@ -17,7 +17,7 @@
     }
   },
   "statusConnected": {
-    "message": "Mit $first$ verbunden. Die Browsersteuerung ist deaktiviert.",
+    "message": "Mit $first$ verbunden.",
     "placeholders": {
       "first": {
         "content": "$1"

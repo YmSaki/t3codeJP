@@ -17,7 +17,7 @@
     }
   },
   "statusConnected": {
-    "message": "Подключено к $first$. Управление браузером отключено.",
+    "message": "Подключено к $first$.",
     "placeholders": {
       "first": {
         "content": "$1"

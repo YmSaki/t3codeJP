@@ -59,10 +59,11 @@ const safeBrowserTool = <T extends Tool.Any>(tool: T): T =>
 const readonlyBrowserTool = <T extends Tool.Any>(tool: T): T =>
   safeBrowserTool(tool).annotate(Tool.Readonly, true).annotate(Tool.Idempotent, true) as T;
 
+const browser = Schema.optional(Schema.Literal("chrome"));
 const PreviewStatusTool = Tool.make("preview_status", {
   description:
-    "Report tab state: owner, dialog, URL, title, loading and viewport. No tab (`tabId:null`): try `preview_open`. `tabs`: thread tabs; `profiles`: logins. Read any tab; act on yours or unclaimed tabs without human control.",
-  parameters: PreviewAutomationTabTargetInput,
+    "Tab owner, dialog, URL, title, loading, viewport, thread tabs and profiles. Read any, act on yours or unclaimed without human control. Explicit Chrome only: this turn's loading state, no tabId.",
+  parameters: Schema.Struct({ ...PreviewAutomationTabTargetInput.fields, browser }),
   success: PreviewAutomationStatus,
   failure: PreviewToolFailure,
   dependencies,
@@ -79,9 +80,9 @@ const EnvironmentPortTarget = BrowserNavigationTarget.members[1];
 const PreviewOpenTool = browserTool(
   Tool.make("preview_open", {
     description:
-      "Open a preview tab in this thread and show it. For a dev server, pass `target` instead of `url`. `open=false` keeps it in the background. Reuses your current tab unless `tabId` or `reuseExistingTab=false` says otherwise. Parallel subagents in one session must each use `reuseExistingTab=false`, then their own returned `tabId`.",
+      "Preview a URL or dev server (target). Parallel subagents: reuseExistingTab=false, then use your returned tabId. Only on explicit Chrome request: browser=chrome and HTTP(S) url only. New background tab, confirmation required. Never retry or switch on failure.",
     parameters: PreviewAutomationOpenInput.mapFields(
-      (fields) => ({ ...fields, target: Schema.optional(EnvironmentPortTarget) }),
+      (fields) => ({ ...fields, browser, target: Schema.optional(EnvironmentPortTarget) }),
       { unsafePreserveChecks: true },
     ),
     success: PreviewAutomationStatus,

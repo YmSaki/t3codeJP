@@ -17,7 +17,7 @@
     }
   },
   "statusConnected": {
-    "message": "$first$에 연결되었습니다. 브라우저 제어는 비활성화되어 있습니다.",
+    "message": "$first$에 연결되었습니다.",
     "placeholders": {
       "first": {
         "content": "$1"

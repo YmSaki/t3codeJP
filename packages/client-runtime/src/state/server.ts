@@ -1731,6 +1731,14 @@ export function createServerEnvironmentAtoms<R, E>(
       label: "environment-data:provider:auth-logout",
       tag: WS_METHODS.providerAuthLogout,
     }),
+    controlChromeExtension: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:chrome-extension:control",
+      tag: WS_METHODS.controlChromeExtension,
+      concurrency: {
+        mode: "singleFlight",
+        key: ({ environmentId, input }) => JSON.stringify([environmentId, input]),
+      },
+    }),
     chromeExtensionStatus: createEnvironmentRpcSubscriptionAtomFamily(runtime, {
       label: "environment-data:chrome-extension:status",
       tag: WS_METHODS.subscribeChromeExtensionStatus,

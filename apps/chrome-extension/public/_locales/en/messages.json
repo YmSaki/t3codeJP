@@ -17,7 +17,7 @@
     }
   },
   "statusConnected": {
-    "message": "Connected to $first$. Browser control is disabled.",
+    "message": "Connected to $first$.",
     "placeholders": {
       "first": {
         "content": "$1"

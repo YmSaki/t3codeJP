@@ -74,7 +74,10 @@ import {
 } from "@t3tools/contracts/chromeExtensionProtocol";
 import { isDirectLoopbackPeer } from "./utils.ts";
 
-function isLocalExtensionRequest(request: HttpServerRequest.HttpServerRequest, path?: string) {
+export function isLocalExtensionRequest(
+  request: HttpServerRequest.HttpServerRequest,
+  path?: string,
+) {
   const url = requestUrl(request);
   return (
     isDirectLoopbackPeer(request) &&

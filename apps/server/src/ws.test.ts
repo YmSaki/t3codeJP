@@ -1,4 +1,6 @@
 import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import * as NodeServices from "@effect/platform-node/NodeServices";
 import { WebSocket } from "@effect/platform-node/NodeWS";
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- Bind an isolated WebSocket negotiation fixture.
 import * as NodeHttp from "node:http";
@@ -23,11 +25,15 @@ import {
   AuthAccessReadScope,
   AuthEnvironmentScope,
   AuthOrchestrationReadScope,
+  AuthOrchestrationOperateScope,
+  AuthPreviewOperateScope,
   AuthSettingsWriteScope,
   type AuthAccessStreamEvent,
 } from "@t3tools/contracts/auth";
 import {
   AuthSessionId,
+  CommandId,
+  ScheduledTaskId,
   CheckpointId,
   CheckpointRef,
   CheckpointScopeId,
@@ -133,6 +139,12 @@ import {
 import * as EnvironmentTheme from "./environmentTheme.ts";
 import * as DirectEndpoints from "./environment/DirectEndpoints.ts";
 import * as EnvironmentAuth from "./auth/EnvironmentAuth.ts";
+import * as SecretStorePlatform from "./auth/SecretStorePlatform.ts";
+import * as ServerSecretStore from "./auth/ServerSecretStore.ts";
+import * as ServerConfig from "./config.ts";
+import * as ManagedPolicy from "./policy/ManagedPolicy.ts";
+import * as SqlitePersistence from "./persistence/Sqlite.ts";
+import type * as ChromeExtensionChannel from "./preview/ChromeExtensionChannel.ts";
 import * as ManagedProjectFolders from "./project/ManagedProjectFolders.ts";
 import * as Orchestrator from "./orchestration-v2/Orchestrator.ts";
 import * as PairingGrantStore from "./auth/PairingGrantStore.ts";
@@ -167,6 +179,8 @@ import * as ProjectService from "./project/ProjectService.ts";
 import { makeMcpTestBaseLayer } from "../testkit/McpToolkitSupport.ts";
 import {
   makeMessage,
+  makeRun,
+  runEvent,
   makeProviderSession,
   makeThread,
   makeTurnItem,
@@ -1667,7 +1681,86 @@ it.effect("shell enrichment loads only projects at refreshed workspace roots", (
   }).pipe(Effect.scoped, Effect.provide(ReplayTestLayer)),
 );
 
-const serveWebSocketRoute = (subject: string) =>
+it("binds Chrome only to a new interactive run of the submitted message", () => {
+  const at = DateTime.makeUnsafe(TEST_DEFAULT_ISO);
+  const threadId = ThreadId.make("chrome-thread");
+  const run = makeRun(threadId, RunId.make("chrome-run"), at, { status: "starting" });
+  const command = {
+    type: "message.dispatch",
+    commandId: CommandId.make("chrome-send"),
+    threadId,
+    messageId: run.userMessageId,
+    createdBy: "user",
+    creationSource: "web",
+    text: "open in Chrome",
+    attachments: [],
+    dispatchMode: { type: "start_immediately" },
+  } as const;
+  const receipt = (type: "run.created" | "run.updated") => ({
+    sequence: 1,
+    storedEvents: [
+      { sequence: 1, commandId: command.commandId, event: runEvent("started", type, run) },
+    ],
+  });
+  const accepted = receipt("run.created");
+  assert.equal(Ws.localChromeDispatchRun(command, accepted)?.id, run.id);
+  assert.isUndefined(Ws.localChromeDispatchRun(command, { ...accepted, replayed: true }));
+  assert.isUndefined(
+    Ws.localChromeDispatchRun({ ...command, messageId: MessageId.make("steer") }, accepted),
+  );
+  assert.isUndefined(
+    Ws.localChromeDispatchRun(
+      { ...command, scheduledTaskId: ScheduledTaskId.make("task") },
+      accepted,
+    ),
+  );
+  assert.isUndefined(Ws.localChromeDispatchRun({ ...command, senderThreadId: threadId }, accepted));
+  assert.isUndefined(Ws.localChromeDispatchRun(command, receipt("run.updated")));
+  assert.isUndefined(
+    Ws.localChromeDispatchRun(
+      { ...command, commandId: CommandId.make("another-command") },
+      accepted,
+    ),
+  );
+  assert.isUndefined(Ws.localChromeDispatchRun({ ...command, creationSource: "mcp" }, accepted));
+  assert.isUndefined(
+    Ws.localChromeDispatchRun(
+      { ...command, dispatchMode: { type: "queue_after_active" } },
+      accepted,
+    ),
+  );
+
+  const input = {
+    creationSource: "web",
+    threadId,
+    initialMessage: { messageId: run.userMessageId, text: command.text, attachments: [] },
+  } as const;
+  const result = {
+    threadId,
+    resumed: false,
+    projection: {
+      ...makeEmptyThreadProjection(makeThread(threadId, at)),
+      runs: [makeRun(threadId, RunId.make("other"), at), { ...run, status: "preparing" as const }],
+    },
+  };
+  assert.equal(Ws.localChromeLaunchRun(input, result)?.id, run.id);
+  assert.isUndefined(Ws.localChromeLaunchRun(input, { ...result, resumed: true }));
+  assert.isUndefined(
+    Ws.localChromeLaunchRun({ ...input, initialMessage: { text: "", attachments: [] } }, result),
+  );
+  assert.isUndefined(
+    Ws.localChromeLaunchRun({ ...input, threadId: ThreadId.make("other") }, result),
+  );
+});
+
+const serveWebSocketRoute = (
+  subject: string,
+  chrome?: {
+    readonly scopes: ReadonlyArray<AuthEnvironmentScope>;
+    readonly mode: ServerConfig.RuntimeMode;
+    readonly localClient: () => ChromeExtensionChannel.LocalClient;
+  },
+) =>
   Effect.gen(function* () {
     const services = Layer.mergeAll(
       overrideService(EnvironmentAuth.EnvironmentAuth, {
@@ -1676,7 +1769,7 @@ const serveWebSocketRoute = (subject: string) =>
             sessionId: AuthSessionId.make("compression-test"),
             subject,
             method: "bearer-access-token",
-            scopes: [],
+            scopes: chrome?.scopes ?? [],
           }),
       }),
       overrideService(SessionStore.SessionStore, {
@@ -1685,8 +1778,20 @@ const serveWebSocketRoute = (subject: string) =>
         awaitInvalidation: () => Effect.never,
       }),
       layerTestAnalytics,
-    ).pipe(Layer.provide(Layer.fresh(layerConfigSources)));
-    const route = Ws.makeWsRoute(() => RpcServer.make(RpcGroup.make(), WS_RPC_SERVER_OPTIONS));
+    ).pipe(
+      Layer.provide(EnvironmentAuth.layer),
+      Layer.provide(ManagedPolicy.layerTest()),
+      Layer.provide(ServerSecretStore.layer),
+      Layer.provide(SecretStorePlatform.layerMemory()),
+      Layer.provide(SqlitePersistence.layerMemory),
+      Layer.provide(ServerEnvironment.layerIdentity),
+      Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "t3-ws-route-" })),
+      Layer.provide(Layer.merge(NodeServices.layer, NodeCrypto.layer)),
+    );
+    const route = Ws.makeWsRoute(
+      () => RpcServer.make(RpcGroup.make(), WS_RPC_SERVER_OPTIONS),
+      chrome,
+    );
     const context = yield* Layer.build(
       HttpRouter.serve(route, { disableListenLog: true }).pipe(
         Layer.provideMerge(
@@ -1723,6 +1828,68 @@ it.live.each([
     );
     assert.equal(socket.extensions, extensions);
   }).pipe(Effect.scoped),
+);
+
+const chromeScopes = [
+  AuthSettingsWriteScope,
+  AuthPreviewOperateScope,
+  AuthOrchestrationOperateScope,
+  AuthOrchestrationReadScope,
+];
+const localDesktop = {
+  subject: "desktop-bootstrap",
+  mode: "desktop",
+  forwarded: false,
+  scopes: chromeScopes,
+  allowed: false,
+} as const;
+it.live.each([
+  { ...localDesktop, allowed: true, name: "direct desktop" },
+  { ...localDesktop, subject: "one-time-token", name: "paired client" },
+  { ...localDesktop, mode: "web", name: "web server" },
+  { ...localDesktop, forwarded: true, name: "forwarded connection" },
+  ...chromeScopes.map((missing) => ({
+    ...localDesktop,
+    name: `missing ${missing}`,
+    scopes: chromeScopes.filter((scope) => scope !== missing),
+  })),
+] as const)(
+  "limits Chrome control to the originating desktop socket ($name)",
+  ({ subject, mode, forwarded, scopes, allowed }) =>
+    Effect.gen(function* () {
+      const disconnected = yield* Deferred.make<void>();
+      let clients = 0;
+      const url = yield* serveWebSocketRoute(subject, {
+        mode,
+        scopes,
+        localClient: () => {
+          clients++;
+          return {
+            status: Stream.empty,
+            control: () => Effect.succeed(false),
+            sent: () => Effect.void,
+            disconnect: Deferred.succeed(disconnected, undefined).pipe(Effect.asVoid),
+          };
+        },
+      });
+      const socket = yield* Effect.acquireRelease(
+        Effect.sync(
+          () =>
+            new WebSocket(url, { headers: forwarded ? { "x-forwarded-for": "192.0.2.1" } : {} }),
+        ),
+        (socket) => Effect.sync(() => socket.terminate()),
+      );
+      yield* Effect.promise(
+        () =>
+          new Promise<void>((resolve, reject) => {
+            socket.once("open", resolve);
+            socket.once("error", reject);
+          }),
+      );
+      assert.equal(clients, allowed ? 1 : 0);
+      socket.close();
+      if (allowed) yield* Deferred.await(disconnected);
+    }).pipe(Effect.scoped),
 );
 
 // Pings over one plain and one compressed socket each time it reads a line.

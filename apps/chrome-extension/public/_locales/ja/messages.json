@@ -17,7 +17,7 @@
     }
   },
   "statusConnected": {
-    "message": "$first$ に接続しました。ブラウザの操作は無効です。",
+    "message": "$first$ に接続しました。",
     "placeholders": {
       "first": {
         "content": "$1"

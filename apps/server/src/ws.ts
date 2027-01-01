@@ -15,6 +15,8 @@ import {
   authScopeResponse,
   AuthAccessStreamError,
   AuthOrchestrationOperateScope,
+  AuthOrchestrationReadScope,
+  AuthPreviewOperateScope,
   AuthTerminalOperateScope,
   AuthProvidersManageScope,
   AuthSettingsWriteScope,
@@ -65,6 +67,7 @@ import { OrchestrationDispatchCommandError } from "@t3tools/contracts/orchestrat
 import type { OrchestrationProjectShell } from "@t3tools/contracts/orchestrationProject";
 import {
   type OrchestrationV2Command,
+  type OrchestrationV2ThreadLaunchInput,
   type OrchestrationV2SearchThreadInput,
   type OrchestrationV2ThreadProjection,
   type OrchestrationV2GetArchivedShellSnapshotInput,
@@ -3329,13 +3332,74 @@ export const layerOrchestrationReadWsRpc = OrchestrationReadWsRpcGroup.toLayer(
   }),
 );
 
+export function localChromeDispatchRun(
+  command: OrchestrationV2Command,
+  result: Orchestrator.OrchestratorV2DispatchResult,
+) {
+  if (
+    result.replayed ||
+    command.type !== "message.dispatch" ||
+    command.createdBy !== "user" ||
+    command.creationSource !== "web" ||
+    command.dispatchMode.type !== "start_immediately" ||
+    (command.deliveryIntent !== undefined && command.deliveryIntent !== "auto") ||
+    command.explicitQueue === true ||
+    command.notifyOnly === true ||
+    command.guestMessageId !== undefined ||
+    command.scheduledTaskId !== undefined ||
+    command.senderThreadId !== undefined ||
+    command.linkedSender !== undefined ||
+    command.notification !== undefined ||
+    command.idleCompaction !== undefined ||
+    command.delegatedCompletion !== undefined ||
+    command.restartContinuationOfRunId !== undefined ||
+    command.manualContinuationOfRunId !== undefined ||
+    command.usageLimitContinuationOfRunId !== undefined ||
+    command.usageLimitRecoveryRequestId !== undefined ||
+    command.steerFollowUpOfRunId !== undefined ||
+    command.steerFollowUpAfterRunOrdinal !== undefined
+  )
+    return;
+  for (const { commandId, event } of result.storedEvents) {
+    if (
+      commandId === command.commandId &&
+      event.type === "run.created" &&
+      event.payload.status === "starting" &&
+      event.payload.threadId === command.threadId &&
+      event.payload.userMessageId === command.messageId
+    )
+      return event.payload;
+  }
+}
+
+export function localChromeLaunchRun(
+  input: Pick<OrchestrationV2ThreadLaunchInput, "creationSource" | "threadId" | "initialMessage">,
+  result: ThreadLaunchService.ThreadLaunchResult,
+) {
+  const messageId = input.initialMessage?.messageId;
+  if (
+    result.resumed ||
+    input.creationSource !== "web" ||
+    input.threadId !== result.threadId ||
+    messageId === undefined
+  )
+    return;
+  return result.projection.runs.find(
+    (run) =>
+      run.threadId === result.threadId &&
+      run.userMessageId === messageId &&
+      (run.status === "preparing" || run.status === "starting" || run.status === "running"),
+  );
+}
+
 export const layerOrchestrationDispatchWsRpc = (options: {
+  readonly localChrome?: ChromeExtensionChannel.LocalClient | undefined;
   readonly currentSession: EnvironmentAuth.AuthenticatedSession;
   readonly clientAnalyticsProps: Readonly<Record<string, unknown>>;
 }) =>
   OrchestrationDispatchWsRpcGroup.toLayer(
     Effect.gen(function* () {
-      const { currentSession, clientAnalyticsProps: originProps } = options;
+      const { currentSession, clientAnalyticsProps: originProps, localChrome } = options;
       const intakeContext = yield* Effect.context<
         | ThreadManagementService.ThreadManagementService
         | ThreadLaunchService.ThreadLaunchService
@@ -3409,6 +3473,13 @@ export const layerOrchestrationDispatchWsRpc = (options: {
                   ),
                 )
                 .pipe(
+                  Effect.tap((result) => {
+                    if (!localChrome) return Effect.void;
+                    const run = localChromeDispatchRun(command, result);
+                    return run
+                      ? localChrome.sent(run.threadId, run.userMessageId, run.id)
+                      : Effect.void;
+                  }),
                   Effect.tap((result) =>
                     result.replayed ? Effect.void : recordClientCommandAnalytics(command),
                   ),
@@ -3510,14 +3581,16 @@ export const layerTerminalWsRpc = TerminalWsRpcGroup.toLayer(
 );
 
 const layerWsRpc = (
-  currentSession: EnvironmentAuth.AuthenticatedSession,
-  clientAnalyticsProps: Readonly<Record<string, unknown>>,
+  {
+    session: currentSession,
+    clientAnalyticsProps,
+    settingsClient,
+    directFileAttachments,
+    localChrome,
+  }: WsConnectionContext,
   serverBrowser: ServerBrowser.ServerBrowser["Service"],
   chromeExtension: ChromeExtensionChannel.ChromeExtensionChannel["Service"],
   reportProfiles: ServerBrowser.ProfileReporter,
-  settingsClient: ServerSettings.SettingsClient,
-  /** A direct connection can upload files above the usual limit. */
-  directFileAttachments?: ExecutionEnvironmentCapabilities["fileAttachments"],
 ) =>
   Layer.mergeAll(
     layerServerConfigWsRpc({
@@ -3529,6 +3602,7 @@ const layerWsRpc = (
     layerAuthAccessWsRpc(currentSession.sessionId),
     layerOrchestrationReadWsRpc,
     layerOrchestrationDispatchWsRpc({
+      localChrome,
       currentSession,
       clientAnalyticsProps,
     }),
@@ -4211,6 +4285,13 @@ const layerWsRpc = (
                     }).pipe(Effect.provide(intakeContext)),
                   )
                   .pipe(
+                    Effect.tap((result) => {
+                      if (!localChrome) return Effect.void;
+                      const run = localChromeLaunchRun(input, result);
+                      return run
+                        ? localChrome.sent(run.threadId, run.userMessageId, run.id)
+                        : Effect.void;
+                    }),
                     // A resumed launch is a retry of one already counted.
                     Effect.tap((result) =>
                       result.resumed
@@ -5388,7 +5469,10 @@ const layerWsRpc = (
           [WS_METHODS.previewReportProfiles]: (input) => reportProfiles(input),
           [WS_METHODS.previewReportStatus]: (input) => previewManager.reportStatus(input),
           [WS_METHODS.subscribePreviewEvents]: (_input) => previewManager.events,
-          [WS_METHODS.subscribeChromeExtensionStatus]: () => chromeExtension.status,
+          [WS_METHODS.subscribeChromeExtensionStatus]: () =>
+            localChrome?.status ?? chromeExtension.status,
+          [WS_METHODS.controlChromeExtension]: (input) =>
+            localChrome?.control(input) ?? Effect.succeed(false),
           [WS_METHODS.subscribeHtmlPreviewTheme]: ({ threadId, theme }) =>
             threadViewers.watchPreviewTheme(threadId, theme),
           [WS_METHODS.deviceConfigure]: (input) => deviceService.configure(input),
@@ -5461,6 +5545,7 @@ export const WS_RPC_SERVER_OPTIONS = {
 } as const;
 
 export interface WsConnectionContext {
+  readonly localChrome: ChromeExtensionChannel.LocalClient | undefined;
   readonly session: EnvironmentAuth.AuthenticatedSession;
   readonly clientAnalyticsProps: Readonly<Record<string, unknown>>;
   readonly settingsClient: ServerSettings.SettingsClient;
@@ -5476,6 +5561,10 @@ export const makeWsRoute = <E, R>(
     E,
     R | RpcServer.Protocol | RpcSerialization.RpcSerialization | Scope.Scope
   >,
+  chrome?: {
+    readonly mode: ServerConfig.RuntimeMode;
+    readonly localClient: () => ChromeExtensionChannel.LocalClient;
+  },
 ) =>
   HttpRouter.add(
     "GET",
@@ -5541,7 +5630,21 @@ export const makeWsRoute = <E, R>(
           surface: clientAnalyticsProps.surface,
         }),
       );
+      const localChrome =
+        chrome?.mode === "desktop" &&
+        session.subject === "desktop-bootstrap" &&
+        session.scopes.includes(AuthOrchestrationReadScope) &&
+        session.scopes.includes(AuthOrchestrationOperateScope) &&
+        session.scopes.includes(AuthSettingsWriteScope) &&
+        session.scopes.includes(AuthPreviewOperateScope) &&
+        EnvironmentAuth.isLocalExtensionRequest(request, "/ws")
+          ? yield* Effect.acquireRelease(
+              Effect.sync(chrome.localClient),
+              (client) => client.disconnect,
+            )
+          : undefined;
       const connection: WsConnectionContext = {
+        localChrome,
         session,
         clientAnalyticsProps,
         settingsClient: readSettingsClient(url.value),
@@ -5647,22 +5750,15 @@ export const layer = Layer.unwrap(
         yield* UnifiedImportService.UnifiedImportService,
       ),
     );
-    return makeWsRoute((connection) =>
+    const config = yield* ServerConfig.ServerConfig;
+    const startRpcServer = (connection: WsConnectionContext) =>
       RpcServer.make(ServerWsRpcGroup, WS_RPC_SERVER_OPTIONS).pipe(
         Effect.provide(
           Layer.merge(
             connection.middleware,
             Layer.unwrap(
               Effect.map(serverBrowser.profileReporter, (reportProfiles) =>
-                layerWsRpc(
-                  connection.session,
-                  connection.clientAnalyticsProps,
-                  serverBrowser,
-                  chromeExtension,
-                  reportProfiles,
-                  connection.settingsClient,
-                  connection.directFileAttachments,
-                ),
+                layerWsRpc(connection, serverBrowser, chromeExtension, reportProfiles),
               ),
             ).pipe(
               // Handler-context reporters see only request defects, not server-wide defects.
@@ -5715,7 +5811,10 @@ export const layer = Layer.unwrap(
             ),
           ),
         ),
-      ),
-    );
+      );
+    return makeWsRoute(startRpcServer, {
+      mode: config.mode,
+      localClient: chromeExtension.localClient,
+    });
   }),
 ).pipe(Layer.provide(NpmRelease.layer));

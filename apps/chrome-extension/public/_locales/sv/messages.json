@@ -17,7 +17,7 @@
     }
   },
   "statusConnected": {
-    "message": "Ansluten till $first$. Webbläsarstyrning är avstängd.",
+    "message": "Ansluten till $first$.",
     "placeholders": {
       "first": {
         "content": "$1"

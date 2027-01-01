@@ -17,7 +17,7 @@
     }
   },
   "statusConnected": {
-    "message": "Connexion à $first$ établie. Le contrôle du navigateur est désactivé.",
+    "message": "Connexion à $first$ établie.",
     "placeholders": {
       "first": {
         "content": "$1"

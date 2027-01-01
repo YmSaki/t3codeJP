@@ -40,6 +40,8 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as SynchronizedRef from "effect/SynchronizedRef";
 
+import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
+import * as ChromeExtensionChannel from "../preview/ChromeExtensionChannel.ts";
 import * as McpInvocationContext from "./McpInvocationContext.ts";
 
 const HOST_RESPONSE_GRACE_MS = 1_000;
@@ -65,6 +67,10 @@ export interface PreviewAutomationConnectOptions {
 export class PreviewAutomationBroker extends Context.Service<
   PreviewAutomationBroker,
   {
+    readonly chrome?: (
+      scope: McpInvocationContext.McpThreadInvocationScope,
+      request: ChromeExtensionChannel.ChromeRequest,
+    ) => ReturnType<ChromeExtensionChannel.ChromeExtensionChannel["Service"]["perform"]>;
     readonly connect: (
       host: PreviewAutomationHost,
       options?: PreviewAutomationConnectOptions,
@@ -760,7 +766,39 @@ export const make = Effect.gen(function* PreviewAutomationBrokerMake() {
     return result;
   });
 
-  return PreviewAutomationBroker.of({ connect, focusHost, respond, invoke });
+  const extension = Option.getOrUndefined(
+    yield* Effect.serviceOption(ChromeExtensionChannel.ChromeExtensionChannel),
+  );
+  const sessions = Option.getOrUndefined(
+    yield* Effect.serviceOption(McpProviderSessions.McpProviderSessions),
+  );
+  const chrome = Effect.fn("PreviewAutomationBroker.chrome")(function* (
+    scope: McpInvocationContext.McpThreadInvocationScope,
+    request: ChromeExtensionChannel.ChromeRequest,
+  ) {
+    if (
+      !extension ||
+      !sessions ||
+      scope.client ||
+      scope.thread.subagent ||
+      request.threadId !== scope.thread.threadId
+    )
+      return "failed" as const;
+    const stillActive = Effect.gen(function* () {
+      const session = yield* sessions.read(request.threadId);
+      return (
+        !!session &&
+        !session.subagent &&
+        session.browserToolsAvailable &&
+        session.environmentId === scope.environmentId &&
+        session.providerSessionId === scope.thread.providerSessionId &&
+        session.providerInstanceId === scope.thread.providerInstanceId &&
+        (yield* request.stillActive)
+      );
+    });
+    return yield* extension.perform({ ...request, stillActive });
+  });
+  return PreviewAutomationBroker.of({ connect, focusHost, respond, invoke, chrome });
 }).pipe(Effect.withSpan("PreviewAutomationBroker.make"));
 
 export const layer = Layer.effect(PreviewAutomationBroker, make);
