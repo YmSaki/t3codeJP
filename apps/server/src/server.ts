@@ -1312,7 +1312,11 @@ const layerMakeRoutes = Layer.mergeAll(
       ),
     ),
     Layer.provide(layerServerSettings),
-    Layer.provide(PreviewAutomationBroker.layer),
+    Layer.provide(
+      PreviewAutomationBroker.layer.pipe(
+        Layer.provide(Layer.merge(ChromeExtensionChannel.layer, McpProviderSessions.layer)),
+      ),
+    ),
     Layer.provide(
       ServerSelfUpdate.layer.pipe(
         Layer.provide(layerDesktopAppUpdate),

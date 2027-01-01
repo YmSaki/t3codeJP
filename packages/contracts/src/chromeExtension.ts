@@ -1,6 +1,6 @@
 import * as Schema from "effect/Schema";
 
-import { TrimmedNonEmptyString } from "./baseSchemas.ts";
+import { ThreadId, TrimmedNonEmptyString } from "./baseSchemas.ts";
 import { CHROME_EXTENSION_CODE_PREFIX } from "./chromeExtensionProtocol.ts";
 
 export const ChromeExtensionBrowser = Schema.Struct({
@@ -10,11 +10,35 @@ export const ChromeExtensionBrowser = Schema.Struct({
 });
 export type ChromeExtensionBrowser = typeof ChromeExtensionBrowser.Type;
 
-export const ChromeExtensionServerMessage = Schema.Struct({
-  type: Schema.Literal("welcome"),
-  protocolVersion: Schema.Int,
-  serverVersion: Schema.String,
+export const ChromeExtensionControl = Schema.Union([
+  Schema.Struct({
+    action: Schema.Literals(["enable", "disable"]),
+    connectionId: TrimmedNonEmptyString,
+  }),
+  Schema.Struct({
+    action: Schema.Literals(["allow", "deny"]),
+    connectionId: TrimmedNonEmptyString,
+    requestId: TrimmedNonEmptyString,
+  }),
+]);
+export type ChromeExtensionControl = typeof ChromeExtensionControl.Type;
+
+export const ChromeExtensionAction = Schema.Struct({
+  type: Schema.Literals(["open", "status"]),
+  requestId: TrimmedNonEmptyString,
+  tabKey: TrimmedNonEmptyString,
+  url: Schema.String,
 });
+export type ChromeExtensionAction = typeof ChromeExtensionAction.Type;
+
+export const ChromeExtensionServerMessage = Schema.Union([
+  ChromeExtensionAction,
+  Schema.Struct({
+    type: Schema.Literal("welcome"),
+    protocolVersion: Schema.Int,
+    serverVersion: Schema.String,
+  }),
+]);
 export type ChromeExtensionServerMessage = typeof ChromeExtensionServerMessage.Type;
 
 export const ChromeExtensionMessage = Schema.Union([
@@ -25,6 +49,11 @@ export const ChromeExtensionMessage = Schema.Union([
     browser: ChromeExtensionBrowser,
   }),
   Schema.Struct({ type: Schema.Literal("ping") }),
+  Schema.Struct({
+    type: Schema.Literal("result"),
+    requestId: TrimmedNonEmptyString,
+    outcome: Schema.Literals(["loading", "ready", "failed"]),
+  }),
 ]);
 export type ChromeExtensionMessage = typeof ChromeExtensionMessage.Type;
 
@@ -35,6 +64,20 @@ export const ChromeExtensionStatus = Schema.Union([
     extensionVersion: Schema.String,
     browser: ChromeExtensionBrowser,
     connectedAt: Schema.String,
+    control: Schema.optional(
+      Schema.Struct({
+        connectionId: TrimmedNonEmptyString,
+        enabled: Schema.Boolean,
+        pending: Schema.optional(
+          Schema.Struct({
+            requestId: TrimmedNonEmptyString,
+            threadId: ThreadId,
+            action: Schema.Literals(["open", "status"]),
+            url: Schema.String,
+          }),
+        ),
+      }),
+    ),
   }),
   /** The last extension that tried to connect speaks another protocol version. */
   Schema.Struct({

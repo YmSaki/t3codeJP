@@ -402,8 +402,13 @@ it.effect("hands out a link code or a guest link only within what the session it
           tag,
         ): tag is Exclude<
           keyof typeof RPC_REQUIRED_SCOPES,
-          typeof WS_METHODS.peerLinksPairLink | typeof WS_METHODS.guestShareCreate
-        > => tag !== WS_METHODS.peerLinksPairLink && tag !== WS_METHODS.guestShareCreate,
+          | typeof WS_METHODS.peerLinksPairLink
+          | typeof WS_METHODS.guestShareCreate
+          | typeof WS_METHODS.controlChromeExtension
+        > =>
+          tag !== WS_METHODS.peerLinksPairLink &&
+          tag !== WS_METHODS.guestShareCreate &&
+          tag !== WS_METHODS.controlChromeExtension,
       ),
     );
     let handled = 0;
@@ -420,6 +425,12 @@ it.effect("hands out a link code or a guest link only within what the session it
             label: "Box",
             urls: [],
           };
+        }),
+      ),
+      group.toLayerHandler(WS_METHODS.controlChromeExtension, () =>
+        Effect.sync(() => {
+          handled++;
+          return true;
         }),
       ),
       group.toLayerHandler(WS_METHODS.guestShareCreate, () =>
@@ -447,6 +458,12 @@ it.effect("hands out a link code or a guest link only within what the session it
       AuthOrchestrationReadScope,
       AuthOrchestrationOperateScope,
     ]);
+    expect(
+      yield* supervisor[WS_METHODS.controlChromeExtension]({
+        action: "enable",
+        connectionId: "chrome",
+      }).pipe(Effect.flip),
+    ).toMatchObject({ requiredPermission: AuthSettingsWriteScope });
     expect(
       yield* supervisor[WS_METHODS.peerLinksPairLink]({
         environmentId,

@@ -17,7 +17,7 @@
     }
   },
   "statusConnected": {
-    "message": "Połączono z $first$. Sterowanie przeglądarką jest wyłączone.",
+    "message": "Połączono z $first$.",
     "placeholders": {
       "first": {
         "content": "$1"

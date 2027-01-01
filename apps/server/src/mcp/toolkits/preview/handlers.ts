@@ -2,6 +2,7 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Record from "effect/Record";
 import * as Schema from "effect/Schema";
+import * as Stream from "effect/Stream";
 import type { ThreadId } from "@t3tools/contracts/baseSchemas";
 import { PROVIDER_SEND_TURN_MAX_FILE_BYTES } from "@t3tools/contracts/chatAttachment";
 import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
@@ -30,6 +31,8 @@ import {
   toSafeThreadAttachmentSegment,
 } from "../../../attachmentStore.ts";
 import { resolveAttachmentRelativePath } from "../../../attachmentPaths.ts";
+import { isDelegatedAppThread } from "@t3tools/contracts/orchestrationV2";
+import * as ThreadManagement from "../../../orchestration-v2/ThreadManagementService.ts";
 import * as ServerConfig from "../../../config.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
@@ -189,16 +192,140 @@ export const claimPreviewRecording = Effect.fn("PreviewToolkit.claimRecording")(
   return { ...recording, id: finalId, path: finalPath };
 });
 
+const chromeFailure = () =>
+  new OrchestratorMcpFailure({
+    code: "invalid_request",
+    message: "Chrome action unavailable, declined or unconfirmed. Do not retry or switch browsers.",
+  });
+
+const invokeChrome = Effect.fn("PreviewToolkit.chrome")(function* (
+  action: "open" | "status",
+  url?: string,
+) {
+  const scope = yield* McpInvocationContext.requireThreadMcpCapability("preview");
+  const { chrome } = yield* PreviewAutomationBroker.PreviewAutomationBroker;
+  if (!chrome || scope.client || scope.thread.subagent) return yield* chromeFailure();
+  const threads = yield* ThreadManagement.ThreadManagementService;
+  const { threadId, providerInstanceId } = scope.thread;
+  const readTurn = Effect.gen(function* () {
+    const shell = yield* threads.getThreadShell(threadId);
+    if (
+      !shell?.activeRunId ||
+      shell.deletedAt ||
+      shell.archivedAt ||
+      shell.providerInstanceId !== providerInstanceId
+    )
+      return;
+    // A steer keeps the original message ID. A stop can precede the terminal run event.
+    const { thread, runs, messages, turnItems } = yield* threads.getThreadRecords(
+      threadId,
+      ["runs", "messages", "turnItems"],
+      {
+        runIds: [shell.activeRunId],
+        messageRunIds: [shell.activeRunId],
+        messageRoles: ["user"],
+        recentMessageLimit: 2,
+        turnItemRunIds: [shell.activeRunId],
+        turnItemTypes: ["run_interrupt_request"],
+      },
+    );
+    if (
+      isDelegatedAppThread(thread) ||
+      thread.linkOrigin ||
+      thread.launchedFrom ||
+      thread.workflowRun ||
+      thread.lineage.workflowStep
+    )
+      return;
+    const run = runs.find((candidate) => candidate.id === shell.activeRunId);
+    if (
+      run?.status !== "running" ||
+      messages.length !== 1 ||
+      messages[0]?.id !== run.userMessageId ||
+      messages[0].createdBy !== "user" ||
+      messages[0].runId !== run.id ||
+      turnItems.some((item) => item.status !== "cancelled") ||
+      run.delegatedTaskId ||
+      run.delegatedCompletion
+    )
+      return;
+    return { runId: run.id, messageId: run.userMessageId };
+  }).pipe(Effect.orElseSucceed(() => undefined));
+  const turn = yield* readTurn;
+  if (!turn) return yield* chromeFailure();
+  const invalidated = threads.streamDomainEvents.pipe(
+    Stream.filter(
+      (event) =>
+        event.threadId === threadId &&
+        ((event.type === "run.updated" &&
+          event.payload.id === turn.runId &&
+          event.payload.status !== "running") ||
+          (event.type === "turn-item.updated" &&
+            event.payload.runId === turn.runId &&
+            event.payload.type === "run_interrupt_request") ||
+          (event.type === "message.updated" &&
+            event.payload.runId === turn.runId &&
+            event.payload.role === "user" &&
+            event.payload.id !== turn.messageId)),
+    ),
+    Stream.runHead,
+    Effect.ignore,
+    Effect.as("failed" as const),
+  );
+  const outcome = yield* Effect.raceFirst(
+    invalidated,
+    chrome(scope, {
+      threadId,
+      ...turn,
+      action,
+      url,
+      stillActive: Effect.map(
+        readTurn,
+        (current) => current?.runId === turn.runId && current.messageId === turn.messageId,
+      ),
+    }),
+  );
+  if (outcome === "failed") return yield* chromeFailure();
+  return {
+    available: true,
+    visible: false,
+    tabId: null,
+    url: null,
+    title: null,
+    loading: outcome === "loading",
+    notVisibleReason: "Dedicated Chrome background tab. Only loading status is available.",
+  } satisfies PreviewAutomationStatus;
+});
+
 const handlers = {
   preview_dialog: McpToolAccess.actsAsCaller((input) =>
     invokeTargeted<PreviewAutomationStatus>("dialog", input),
   ),
   preview_status: McpToolAccess.readsAsCaller((input) =>
-    invokeTargeted<PreviewAutomationStatus>("status", input ?? {}),
+    Effect.gen(function* () {
+      if (input?.browser === "chrome") {
+        if (input.tabId !== undefined) return yield* chromeFailure();
+        return yield* invokeChrome("status");
+      }
+      return yield* invokeTargeted<PreviewAutomationStatus>("status", input ?? {});
+    }),
   ),
   // Models often pass a dev server as both `url` and `target`; the target knows the environment.
-  preview_open: McpToolAccess.actsAsCaller(({ target, url, ...input }) =>
+  preview_open: McpToolAccess.actsAsCaller(({ target, url, browser, ...input }) =>
     Effect.gen(function* () {
+      if (browser === "chrome") {
+        if (
+          !url ||
+          target ||
+          input.tabId ||
+          input.open ||
+          input.show ||
+          input.profileId ||
+          input.reuseExistingTab
+        )
+          return yield* chromeFailure();
+        return yield* invokeChrome("open", url);
+      }
       const opened = yield* invokeTargeted<PreviewAutomationStatus>(
         "open",
         normalizePreviewOpenInput(

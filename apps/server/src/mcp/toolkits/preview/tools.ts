@@ -59,10 +59,14 @@ const safeBrowserTool = <T extends Tool.Any>(tool: T): T =>
 const readonlyBrowserTool = <T extends Tool.Any>(tool: T): T =>
   safeBrowserTool(tool).annotate(Tool.Readonly, true).annotate(Tool.Idempotent, true) as T;
 
+const browser = Schema.optional(Schema.Literal("chrome")).annotate({
+  description:
+    "Only on explicit request for Chrome on this PC. Requires confirmation each time. Open a new background HTTP(S) URL or check its loading state in the same turn. No tabId, profile or other actions. Never retry or switch browsers on failure.",
+});
 const PreviewStatusTool = Tool.make("preview_status", {
   description:
     "Report tab state: owner, dialog, URL, title, loading and viewport. No tab (`tabId:null`): try `preview_open`. `tabs`: thread tabs; `profiles`: logins. Read any tab; act on yours or unclaimed tabs without human control.",
-  parameters: PreviewAutomationTabTargetInput,
+  parameters: Schema.Struct({ ...PreviewAutomationTabTargetInput.fields, browser }),
   success: PreviewAutomationStatus,
   failure: PreviewToolFailure,
   dependencies,
@@ -81,7 +85,7 @@ const PreviewOpenTool = browserTool(
     description:
       "Open a preview tab in this thread and show it. For a dev server, pass `target` instead of `url`. `open=false` keeps it in the background. Reuses your current tab unless `tabId` or `reuseExistingTab=false` says otherwise. Parallel subagents in one session must each use `reuseExistingTab=false`, then their own returned `tabId`.",
     parameters: PreviewAutomationOpenInput.mapFields(
-      (fields) => ({ ...fields, target: Schema.optional(EnvironmentPortTarget) }),
+      (fields) => ({ ...fields, browser, target: Schema.optional(EnvironmentPortTarget) }),
       { unsafePreserveChecks: true },
     ),
     success: PreviewAutomationStatus,

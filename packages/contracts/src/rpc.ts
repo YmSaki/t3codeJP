@@ -393,7 +393,7 @@ import {
   PreviewAdjustInput,
   PreviewSessionSnapshot,
 } from "./preview.ts";
-import { ChromeExtensionStatus } from "./chromeExtension.ts";
+import { ChromeExtensionControl, ChromeExtensionStatus } from "./chromeExtension.ts";
 import {
   DeviceActionInput,
   DeviceCloseInput,
@@ -953,6 +953,7 @@ export const WS_METHODS = {
   subscribePreviewEvents: "subscribePreviewEvents",
   subscribeHtmlPreviewTheme: "subscribeHtmlPreviewTheme",
   subscribeChromeExtensionStatus: "subscribeChromeExtensionStatus",
+  controlChromeExtension: "controlChromeExtension",
   subscribeDiscoveredLocalServers: "subscribeDiscoveredLocalServers",
   subscribeDeviceState: "subscribeDeviceState",
   subscribeServerConfig: "subscribeServerConfig",
@@ -2504,6 +2505,12 @@ const WsSubscribeHtmlPreviewThemeRpc = Rpc.make(WS_METHODS.subscribeHtmlPreviewT
   stream: true,
 });
 
+const WsControlChromeExtensionRpc = Rpc.make(WS_METHODS.controlChromeExtension, {
+  payload: ChromeExtensionControl,
+  success: Schema.Boolean,
+  error: EnvironmentAuthorizationError,
+});
+
 const WsSubscribeChromeExtensionStatusRpc = Rpc.make(WS_METHODS.subscribeChromeExtensionStatus, {
   payload: Schema.Struct({}),
   success: ChromeExtensionStatus,
@@ -3949,6 +3956,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsSubscribePreviewEventsRpc,
   WsSubscribeHtmlPreviewThemeRpc,
   WsSubscribeChromeExtensionStatusRpc,
+  WsControlChromeExtensionRpc,
   WsPreviewStopLocalServerRpc,
   WsSubscribeDiscoveredLocalServersRpc,
   WsDeviceConfigureRpc,

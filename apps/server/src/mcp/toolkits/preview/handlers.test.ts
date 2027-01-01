@@ -1,7 +1,13 @@
 import { describe, expect, it } from "@effect/vitest";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
+import * as ChromeExtensionChannel from "../../../preview/ChromeExtensionChannel.ts";
+import * as ThreadManagement from "../../../orchestration-v2/ThreadManagementService.ts";
+import * as Fiber from "effect/Fiber";
+import * as Option from "effect/Option";
+import { connectExtension, hello } from "../../../preview/ChromeExtensionChannel.testkit.ts";
+import { EnvironmentId, MessageId, ThreadId, TurnItemId } from "@t3tools/contracts/baseSchemas";
 import { PreviewTabId } from "@t3tools/contracts/preview";
 import type { PreviewAutomationRequest } from "@t3tools/contracts/previewAutomation";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
@@ -17,7 +23,11 @@ import { createPendingAttachmentId } from "../../../attachmentStore.ts";
 import * as ServerConfig from "../../../config.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
-import { liveThreadsLayer } from "../../McpToolAccess.testkit.ts";
+import {
+  liveThreadsLayer,
+  idleThreadProjection,
+  liveThreadShell,
+} from "../../McpToolAccess.testkit.ts";
 import * as PreviewAutomationBroker from "../../PreviewAutomationBroker.ts";
 import { claimPreviewRecording, layerStandard } from "./handlers.ts";
 import { PreviewStandardToolkit } from "./tools.ts";
@@ -96,7 +106,177 @@ it.effect("preview_open navigates the opened tab to a dev server in one tool cal
     ]);
     expect(requests[1]?.tabId).toBe(tabId);
     expect(requests[1]?.tabIdExplicit).toBe(true);
+    // A Chrome refusal must never visit the connected preview host.
+    const failures = yield* Effect.all([
+      toolkit
+        .handle("preview_open", { browser: "chrome", url: "https://example.test" })
+        .pipe(Stream.unwrap, Stream.runCollect, Effect.flip),
+      toolkit
+        .handle("preview_open", { browser: "chrome", url: "https://example.test", tabId })
+        .pipe(Stream.unwrap, Stream.runCollect, Effect.flip),
+      toolkit
+        .handle("preview_status", { browser: "chrome" })
+        .pipe(Stream.unwrap, Stream.runCollect, Effect.flip),
+    ]);
+    for (const failure of failures) expect(failure).toMatchObject({ code: "invalid_request" });
+    expect(requests).toHaveLength(2);
   }).pipe(withPreviewScope),
+);
+
+it.effect("only a live local turn can obtain Chrome loading state, including after consent", () =>
+  Effect.gen(function* () {
+    const scope = yield* McpInvocationContext.requireThreadMcpCapability("preview");
+    const { threadId, providerInstanceId } = scope.thread;
+    const shell = liveThreadShell(threadId);
+    const runId = shell.activeRunId!;
+    const messageId = MessageId.make("chrome-user");
+    const threads = yield* ThreadManagement.ThreadManagementService;
+    const sessions = yield* McpProviderSessions.McpProviderSessions;
+    yield* sessions.set({
+      ...scope.thread,
+      environmentId: scope.environmentId,
+      browserToolsAvailable: true,
+      endpoint: "http://localhost",
+      authorizationHeader: "test",
+    });
+    const channel = yield* ChromeExtensionChannel.ChromeExtensionChannel;
+    const broker = yield* PreviewAutomationBroker.make;
+    const extension = yield* connectExtension(channel);
+    yield* extension.send(hello());
+    yield* extension.nextJson;
+    const local = channel.localClient();
+    const status = yield* local.status.pipe(Stream.runHead, Effect.map(Option.getOrThrow));
+    if (status.state !== "connected" || !status.control) throw new Error("missing local control");
+    const { connectionId } = status.control;
+    yield* local.control({ action: "enable", connectionId });
+    yield* local.sent(threadId, messageId, runId);
+    const prompt = local.status.pipe(
+      Stream.map((s) => (s.state === "connected" ? s.control?.pending : undefined)),
+      Stream.filter((x) => x !== undefined),
+      Stream.runHead,
+      Effect.map(Option.getOrThrow),
+    );
+    const message = {
+      id: messageId,
+      threadId,
+      runId,
+      nodeId: null,
+      role: "user",
+      createdBy: "user",
+      creationSource: "web",
+      text: "open",
+      attachments: [],
+      streaming: false,
+      createdAt: shell.createdAt,
+      updatedAt: shell.createdAt,
+    } as const;
+    const stop = {
+      id: TurnItemId.make("stop"),
+      type: "run_interrupt_request",
+      threadId,
+      runId,
+      nodeId: null,
+      providerThreadId: null,
+      providerTurnId: null,
+      nativeItemRef: null,
+      parentItemId: null,
+      ordinal: 1,
+      status: "completed",
+      title: null,
+      message: "stop",
+      startedAt: shell.createdAt,
+      completedAt: shell.createdAt,
+      updatedAt: shell.createdAt,
+    } as const;
+    let phase: "live" | "stopped" | "steered" = "live";
+    const toolkit = yield* PreviewStandardToolkit.pipe(
+      Effect.provide(McpToolAccess.HandlersLayer.layer(layerStandard)),
+    );
+    const result = yield* Effect.gen(function* () {
+      const opened = yield* toolkit
+        .handle("preview_open", { browser: "chrome", url: "https://example.test/" })
+        .pipe(Stream.unwrap, Stream.runCollect, Effect.forkChild);
+      const allow = Effect.gen(function* () {
+        const pending = yield* prompt;
+        expect(yield* extension.queued).toBe(0);
+        expect(
+          yield* local.control({ action: "allow", connectionId, requestId: pending.requestId }),
+        ).toBe(true);
+      });
+      yield* allow;
+      const action = yield* extension.nextAction;
+      expect(action).toMatchObject({ type: "open", url: "https://example.test/" });
+      yield* extension.send(
+        JSON.stringify({ type: "result", requestId: action.requestId, outcome: "loading" }),
+      );
+      const response = yield* Fiber.join(opened);
+      const check = toolkit
+        .handle("preview_status", { browser: "chrome" })
+        .pipe(Stream.unwrap, Stream.runCollect, Effect.flip);
+      for (const change of ["stopped", "steered"] as const) {
+        phase = change;
+        expect(yield* Effect.raceFirst(check, prompt)).toMatchObject({ code: "invalid_request" });
+      }
+      phase = "live";
+      const checking = yield* check.pipe(Effect.forkChild);
+      yield* prompt;
+      yield* sessions.clear(threadId);
+      yield* allow;
+      expect(yield* Fiber.join(checking)).toMatchObject({ code: "invalid_request" });
+      expect(yield* extension.queued).toBe(0);
+      return response;
+    }).pipe(
+      Effect.provideService(PreviewAutomationBroker.PreviewAutomationBroker, broker),
+      Effect.provideService(ThreadManagement.ThreadManagementService, {
+        ...threads,
+        streamDomainEvents: Stream.never,
+        getThreadRecords: () =>
+          Effect.succeed({
+            ...idleThreadProjection(shell),
+            messages:
+              phase === "steered"
+                ? [message, { ...message, id: MessageId.make("additional") }]
+                : [message],
+            turnItems: phase === "stopped" ? [stop] : [],
+            runs: [
+              {
+                id: runId,
+                threadId,
+                ordinal: 1,
+                providerInstanceId,
+                modelSelection: shell.modelSelection,
+                providerThreadId: null,
+                userMessageId: messageId,
+                rootNodeId: null,
+                activeAttemptId: null,
+                status: "running" as const,
+                requestedAt: shell.createdAt,
+                startedAt: shell.createdAt,
+                completedAt: null,
+                checkpointId: null,
+                contextHandoffId: null,
+              },
+            ],
+          }),
+      }),
+    );
+    expect(result.at(-1)?.result).toMatchObject({
+      loading: true,
+      url: null,
+      title: null,
+      tabId: null,
+    });
+  }).pipe(
+    Effect.provide(
+      Layer.mergeAll(
+        ChromeExtensionChannel.layer.pipe(Layer.provide(NodeCrypto.layer)),
+        McpProviderSessions.layer,
+        NodeServices.layer,
+        NodeCrypto.layer,
+      ),
+    ),
+    withPreviewScope,
+  ),
 );
 
 describe("claimPreviewRecording", () => {

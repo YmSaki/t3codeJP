@@ -29,6 +29,7 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   // Imported servers run as commands on the environment, like a provider binary.
   [WS_METHODS.providerImportMcpServers]: AuthProvidersManageScope,
   [WS_METHODS.previewClose]: AuthPreviewOperateScope,
+  [WS_METHODS.controlChromeExtension]: AuthSettingsWriteScope,
   // Stopping a server signals its processes, as closing a terminal does.
   [WS_METHODS.previewStopLocalServer]: AuthTerminalOperateScope,
   [WS_METHODS.serverRunStorageCleanup]: AuthSettingsWriteScope,

@@ -17,7 +17,7 @@
     }
   },
   "statusConnected": {
-    "message": "已连接到 $first$。浏览器控制已停用。",
+    "message": "已连接到 $first$。",
     "placeholders": {
       "first": {
         "content": "$1"

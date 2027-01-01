@@ -17,7 +17,7 @@
     }
   },
   "statusConnected": {
-    "message": "Conectado a $first$. El control del navegador está desactivado.",
+    "message": "Conectado a $first$.",
     "placeholders": {
       "first": {
         "content": "$1"

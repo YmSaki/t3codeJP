@@ -23,6 +23,19 @@ declare namespace chrome {
       remove(keys: string | string[]): Promise<void>;
     };
   }
+  export namespace tabs {
+    function create(options: {
+      active: false;
+      url: string;
+    }): Promise<{ id?: number; status?: string }>;
+    interface TabEvent<Args extends unknown[]> {
+      addListener(listener: (...args: Args) => void): void;
+      removeListener(listener: (...args: Args) => void): void;
+    }
+    const onUpdated: TabEvent<[tabId: number, change: { status?: string }]>;
+    const onRemoved: TabEvent<[tabId: number]>;
+    const onReplaced: TabEvent<[addedTabId: number, removedTabId: number]>;
+  }
   export namespace alarms {
     function create(name: string, info: { periodInMinutes: number }): Promise<void>;
     const onAlarm: { addListener(listener: (alarm: { name: string }) => void): void };
