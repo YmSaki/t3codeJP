@@ -12,10 +12,11 @@ import {
   type ThreadSearchPullRequest,
 } from "@t3tools/shared/threadPullRequests";
 import { isWebUrl, parseUrl } from "@t3tools/shared/url";
+import { useRouter } from "@tanstack/react-router";
 import { msg, useGT, useMessages } from "gt-react";
 import { useState, type MouseEvent } from "react";
 
-import { useOpenPrLink } from "~/lib/openPullRequestLink";
+import { startDeferredChangeRequestLinkOpen, useOpenPrLink } from "~/lib/openPullRequestLink";
 import { useRightPanelStore } from "~/rightPanelStore";
 import { useCachedLinkedIssue } from "~/state/issues";
 import {
@@ -173,6 +174,7 @@ function SearchLinks({ thread, query, onOpen }: Parameters<typeof ThreadSearchLi
   const gt = useGT();
   const [expanded, setExpanded] = useState(false);
   const openPr = useOpenPrLink();
+  const router = useRouter();
   const ref = scopeThreadRef(thread.environmentId, thread.id);
   const issues = thread.issues ?? [];
   const prs = threadSearchPullRequests(thread);
@@ -195,8 +197,10 @@ function SearchLinks({ thread, query, onOpen }: Parameters<typeof ThreadSearchLi
           link={link}
           onOpen={(event, url) => {
             const anchor = event.currentTarget;
+            const location = router.latestLocation;
+            const isLatest = startDeferredChangeRequestLinkOpen();
             const onPreviewOpened = () => {
-              if (anchor.isConnected) onOpen();
+              if (anchor.isConnected && router.latestLocation === location && isLatest()) onOpen();
             };
             if (openPr(event, url, ref, onPreviewOpened)) onOpen();
           }}

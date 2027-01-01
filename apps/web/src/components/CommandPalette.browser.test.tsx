@@ -21,11 +21,13 @@ import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchem
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
-import { render } from "../../test/render";
+import { act, render } from "../../test/render";
+import { ThreadSearchLinks } from "./ThreadSearchLinks";
 import { openCommandPalette } from "../commandPaletteBus";
 import { useCommandPaletteStore } from "../commandPaletteStore";
 import { LAST_USED_PROJECT_STORAGE_KEY } from "../hooks/useHandleNewThread";
 import { removeLocalStorageItem } from "../hooks/useLocalStorage";
+import { buildThreadRouteParams } from "../threadRoutes";
 import { makeThreadFixture } from "../test-fixtures";
 import type { Project, Thread } from "../types";
 import { CommandPalette } from "./CommandPaletteHost";
@@ -391,6 +393,64 @@ describe("CommandPalette open intents", () => {
       await vi.waitFor(() =>
         expect(screen.router?.state.location.pathname).toBe("/local/" + thread.id),
       );
+    },
+  );
+
+  it.each(["navigation", "another link"])(
+    "ignores a late preview after %s while search results stay mounted",
+    async (next) => {
+      setupThreadWithLinkedPullRequest();
+      const first = entities.threads[0]!;
+      const second = {
+        ...first,
+        id: ThreadId.make("second"),
+        pullRequests: [
+          { ...first.pullRequests![0]!, number: 2, url: "https://github.com/acme/app/pull/2" },
+        ],
+      };
+      const previous = getClientSettings();
+      using cleanup = new DisposableStack();
+      cleanup.defer(() => __setClientSettingsForTests(previous));
+      __setClientSettingsForTests({
+        ...DEFAULT_CLIENT_SETTINGS,
+        pullRequestLinksOpenInApp: false,
+        browserLinkTarget: "app",
+      });
+      using _allowed = vi.mocked(canOpenLinksInApp).mockReturnValue(true);
+      const slow = Promise.withResolvers<AsyncResult.Success<void>>();
+      using preview = vi
+        .mocked(openUrlInPreview)
+        .mockReturnValueOnce(slow.promise)
+        .mockResolvedValue(AsyncResult.success(undefined));
+      const select = vi.fn();
+      await using screen = await render(
+        <>
+          <ThreadSearchLinks thread={first} query="app" onOpen={() => select(first.id)} />
+          <ThreadSearchLinks thread={second} query="app" onOpen={() => select(second.id)} />
+        </>,
+      );
+      const link = page.getByRole("link", { name: /acme\/app.*#1/ });
+      await userEvent.click(link);
+      await vi.waitFor(() => expect(preview).toHaveBeenCalledOnce());
+      if (next === "navigation") {
+        await screen.router!.navigate({
+          to: "/$environmentId/$threadId",
+          params: buildThreadRouteParams({
+            environmentId: second.environmentId,
+            threadId: second.id,
+          }),
+        });
+        expect(screen.router!.state.location.pathname).toBe("/local/second");
+      } else {
+        await userEvent.click(page.getByRole("link", { name: /acme\/app.*#2/ }));
+        await vi.waitFor(() => expect(select).toHaveBeenCalledWith(second.id));
+      }
+      await expect.element(link).toBeVisible();
+      await act(async () => {
+        slow.resolve(AsyncResult.success(undefined));
+        await slow.promise;
+      });
+      expect(select).not.toHaveBeenCalledWith(first.id);
     },
   );
 
