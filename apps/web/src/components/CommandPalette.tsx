@@ -391,7 +391,7 @@ export function CommandPaletteDialog(props: {
           props.mode === "files"
             ? gt`File picker`
             : props.mode === "content"
-              ? gt`Search workspace contents`
+              ? gt`Search working folder contents`
               : gt`Command palette`
         }
         className={cn("overflow-hidden", props.mode === "content" && "h-105")}
@@ -1912,8 +1912,15 @@ function OpenCommandPaletteDialog(props: {
   actionItems.push({
     kind: "action",
     value: "action:search-project-contents",
-    searchTerms: ["search project", "find in files", "grep", "content search", "text search"],
-    title: gt`Search workspace contents`,
+    searchTerms: [
+      "search project",
+      "search workspace",
+      "find in files",
+      "grep",
+      "content search",
+      "text search",
+    ],
+    title: gt`Search working folder contents`,
     icon: <TextSearchIcon className={ITEM_ICON_CLASS} />,
     keepOpen: true,
     shortcutCommand: "projectSearch.toggle",
@@ -3198,7 +3205,9 @@ function OpenCommandPaletteDialog(props: {
     !isBrowsing && (activeGroups[0]?.value.startsWith("sources:") ?? false);
   const inputPlaceholder =
     workspaceFolder !== null
-      ? gt`Choose a workspace folder`
+      ? workspaceFolder.mode === "project-directory"
+        ? gt`Choose a workspace folder`
+        : gt`Choose a working folder`
       : newProjectFlow !== null
         ? gt`Workspace name`
         : isAddProjectSourceChoice

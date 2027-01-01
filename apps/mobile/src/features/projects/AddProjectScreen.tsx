@@ -1605,7 +1605,7 @@ export function AddProjectLocalFolderScreen(props: {
         workspace?.mode === "project-directory"
           ? gt`Change workspace folder`
           : workspace?.mode === "directory"
-            ? gt`Choose a workspace folder`
+            ? gt`Choose a working folder`
             : gt`Local folder`
       }
     >

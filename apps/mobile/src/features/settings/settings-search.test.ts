@@ -53,6 +53,7 @@ describe("filterSettingsSections", () => {
     { query: "opening threads", expected: [["Interface", ["Chat"]]] },
     { query: "read aloud", expected: [["Interface", ["Voice"]]] },
     { query: "unarchive workspace", expected: [["Code", ["Workspaces"]]] },
+    { query: "unarchive project", expected: [["Code", ["Workspaces"]]] },
     { query: "automatic updates", expected: [["Server settings", ["Provider accounts"]]] },
     { query: "status checks", expected: [["Server settings", ["Provider accounts"]]] },
     { query: "compact idle threads", expected: [["Server settings", ["Provider accounts"]]] },

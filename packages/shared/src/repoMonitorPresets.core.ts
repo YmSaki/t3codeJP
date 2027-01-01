@@ -77,7 +77,7 @@ const REPO_MONITOR_PRESETS: ReadonlyArray<RepoMonitorPreset> = [
     id: "pr_review_comment_autofix",
     name: "Respond to pull request comments",
     description:
-      "Launches a thread in the project folder to review each new pull request comment and make the fix.",
+      "Launches a thread in the workspace folder to review each new pull request comment and make the fix.",
     eventKinds: ["pr_comment"],
     defaultFilter: {
       excludeBots: true,

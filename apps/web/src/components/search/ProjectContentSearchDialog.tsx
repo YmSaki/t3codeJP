@@ -65,17 +65,17 @@ function EmptyContentSearchDialog() {
   const gt = useGT();
   return (
     <CommandPaletteContent
-      aria-label={gt`Search workspace contents`}
+      aria-label={gt`Search working folder contents`}
       escapeLabel={gt`Back`}
       footerActionLabel={gt`Open file`}
-      inputProps={{ disabled: true, placeholder: gt`Search workspace contents…` }}
+      inputProps={{ disabled: true, placeholder: gt`Search working folder contents…` }}
       mode="none"
       panelSize="fill"
       testId="project-content-search"
       value=""
     >
       <p className="m-auto px-6 text-center text-muted-foreground text-sm">
-        <T>Open a workspace to search its files.</T>
+        <T>Open a thread to search its working folder.</T>
       </p>
     </CommandPaletteContent>
   );
@@ -241,7 +241,7 @@ function OpenContentSearchDialog(props: {
 
   return (
     <CommandPaletteContent
-      aria-label={gt`Search file contents in ${{ project: target.projectName }}`}
+      aria-label={gt`Search the working folder for ${{ project: target.projectName }}`}
       escapeLabel={gt`Back`}
       footerActionLabel={gt`Open file`}
       inputAccessory={
@@ -283,7 +283,7 @@ function OpenContentSearchDialog(props: {
         ),
         className: "pe-30",
         disabled: !search.canReadFiles,
-        placeholder: gt`Search in ${{ project: target.projectName }}`,
+        placeholder: gt`Search working folder contents…`,
         onKeyDown: (event) => {
           if (event.nativeEvent.isComposing || event.keyCode === 229) return;
           const { index } = selection.getState();
@@ -342,7 +342,7 @@ function OpenContentSearchDialog(props: {
             : !search.canReadFiles
               ? search.error
               : !search.hasQuery
-                ? gt`Type to search across your workspace.`
+                ? gt`Type to search the working folder.`
                 : !search.isPending && !search.error && !search.invalidRegex
                   ? gt`No results found.`
                   : null}
@@ -352,7 +352,7 @@ function OpenContentSearchDialog(props: {
           <div
             id={resultsId}
             role="listbox"
-            aria-label={gt`Search workspace contents`}
+            aria-label={gt`Search working folder contents`}
             className="py-2"
           >
             {groups.map((group) => (
