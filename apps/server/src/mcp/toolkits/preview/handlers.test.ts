@@ -4,10 +4,18 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import * as ChromeExtensionChannel from "../../../preview/ChromeExtensionChannel.ts";
 import * as ThreadManagement from "../../../orchestration-v2/ThreadManagementService.ts";
+import type { OrchestrationV2DomainEvent } from "@t3tools/contracts/orchestrationV2";
+import * as Queue from "effect/Queue";
 import * as Fiber from "effect/Fiber";
 import * as Option from "effect/Option";
 import { connectExtension, hello } from "../../../preview/ChromeExtensionChannel.testkit.ts";
-import { EnvironmentId, MessageId, ThreadId, TurnItemId } from "@t3tools/contracts/baseSchemas";
+import {
+  EnvironmentId,
+  EventId,
+  MessageId,
+  ThreadId,
+  TurnItemId,
+} from "@t3tools/contracts/baseSchemas";
 import { PreviewTabId } from "@t3tools/contracts/preview";
 import type { PreviewAutomationRequest } from "@t3tools/contracts/previewAutomation";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
@@ -164,7 +172,7 @@ it.effect("only a live local turn can obtain Chrome loading state, including aft
       role: "user",
       createdBy: "user",
       creationSource: "web",
-      text: "open",
+      text: "Open https://example.test/ in Chrome on this PC.",
       attachments: [],
       streaming: false,
       createdAt: shell.createdAt,
@@ -188,6 +196,7 @@ it.effect("only a live local turn can obtain Chrome loading state, including aft
       completedAt: shell.createdAt,
       updatedAt: shell.createdAt,
     } as const;
+    const events = yield* Queue.unbounded<OrchestrationV2DomainEvent>();
     let phase: "live" | "stopped" | "steered" = "live";
     const toolkit = yield* PreviewStandardToolkit.pipe(
       Effect.provide(McpToolAccess.HandlersLayer.layer(layerStandard)),
@@ -218,6 +227,25 @@ it.effect("only a live local turn can obtain Chrome loading state, including aft
         expect(yield* Effect.raceFirst(check, prompt)).toMatchObject({ code: "invalid_request" });
       }
       phase = "live";
+      const base = { threadId, runId, occurredAt: shell.createdAt };
+      for (const event of [
+        { ...base, id: EventId.make("stop"), type: "turn-item.updated", payload: stop },
+        {
+          ...base,
+          id: EventId.make("steer"),
+          type: "message.updated",
+          payload: { ...message, id: MessageId.make("remote") },
+        },
+      ] as const) {
+        const waiting = yield* check.pipe(Effect.forkChild);
+        const { requestId } = yield* prompt;
+        yield* Queue.offer(events, event);
+        expect(yield* Fiber.join(waiting)).toMatchObject({ code: "invalid_request" });
+        expect(yield* local.control({ action: "allow", connectionId, requestId })).toBe(false);
+        const current = yield* local.status.pipe(Stream.runHead, Effect.map(Option.getOrThrow));
+        expect(current.state === "connected" && current.control?.pending).toBeUndefined();
+        expect(yield* extension.queued).toBe(0);
+      }
       const checking = yield* check.pipe(Effect.forkChild);
       yield* prompt;
       yield* sessions.clear(threadId);
@@ -229,7 +257,7 @@ it.effect("only a live local turn can obtain Chrome loading state, including aft
       Effect.provideService(PreviewAutomationBroker.PreviewAutomationBroker, broker),
       Effect.provideService(ThreadManagement.ThreadManagementService, {
         ...threads,
-        streamDomainEvents: Stream.never,
+        streamDomainEvents: Stream.fromQueue(events),
         getThreadRecords: () =>
           Effect.succeed({
             ...idleThreadProjection(shell),
