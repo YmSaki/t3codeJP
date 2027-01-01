@@ -41,6 +41,7 @@ export {
 export function worklogComparisonRows(
   wp: NonNullable<PmWorklogSnapshot["runs"][number]["wp"]>, resolve: M,
 ) {
+  if (wp.withdrawn) return [{label: resolve(msg("Withdrawn")), value:""}];
   const duration = (ms: number) => formatWholeSecondsDuration(ms, resolve);
   const rows = [
     {label:resolve(msg("Planned")), value:wp.plannedMinutes === null ? resolve(msg("Not estimated")) : duration(wp.plannedMinutes * 60_000)},

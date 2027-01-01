@@ -44,6 +44,15 @@ function Comparisons({environmentId,entries,timeZone,runIds}: Props & {readonly 
   }));
   const snapshot = query.isSuccess ? query.data : null;
   const time = new Intl.DateTimeFormat(locale || "en", {timeZone, hour:"numeric",minute:"2-digit",second:"2-digit"});
+  const choices = snapshot?.choices ?? [];
+  const choiceLabel = (p: (typeof choices)[number]) => `${p.pmTitle} · ${p.planTitle} · ${p.key} ${p.title}`;
+  const seen = new Set<string>();
+  const duplicates = new Set<string>();
+  for(const p of choices) {
+    const label = choiceLabel(p);
+    if (seen.has(label)) duplicates.add(label);
+    seen.add(label);
+  }
   async function update(runId: RunId, expectedVersion: number, wp: PmWorklogTarget, unlink: boolean) {
     const {pmThreadId,planId,wpId,revision} = wp;
     setSaving(true);
@@ -66,11 +75,10 @@ function Comparisons({environmentId,entries,timeZone,runIds}: Props & {readonly 
       const run = snapshot?.runs.find(r => r.runId === runId);
       const wp = run?.wp;
       const entry = entries.find(e => e.runId === runId && e.source === "t3_run")!;
-      const choices = snapshot?.choices ?? [];
       return <div key={runId} className="space-y-2 rounded-md border px-3 py-2">
         {runIds.length > 1 && <div className="text-xs text-muted-foreground">{time.format(Date.parse(entry.startedAt))} · {entry.title} · {runId}</div>}
         {!run ? <p>{query.isPending ? gt`Loading…` : gt`Estimate unavailable`}</p> : wp ? <>
-          <p className="font-medium break-words">{wp.planTitle} · {wp.key} {wp.title}</p>
+          <p className="font-medium break-words">{wp.pmTitle} · {wp.planTitle} · {wp.key} {wp.title}</p>
           {worklogComparisonRows(wp,m).map(row => <div key={row.label} className="flex justify-between gap-2 tabular-nums">
             <span className="text-muted-foreground">{row.label}</span><span>{row.value}</span>
           </div>)}
@@ -85,7 +93,7 @@ function Comparisons({environmentId,entries,timeZone,runIds}: Props & {readonly 
             }}>
               <SelectTrigger className="w-full" size="sm"><SelectValue placeholder={gt`Choose a work package`}/></SelectTrigger>
               <SelectPopup>
-                {choices.map(p=><SelectItem key={packageKey(p)} value={packageKey(p)}>{p.planTitle} · {p.key} {p.title}</SelectItem>)}
+                {choices.map(p=><SelectItem key={packageKey(p)} value={packageKey(p)}>{choiceLabel(p)} {duplicates.has(choiceLabel(p)) ? `(${p.pmThreadId} / ${p.planId})` : ""}</SelectItem>)}
               </SelectPopup>
             </Select> : <p>{gt`No work packages available`}</p>}
             <Button size="sm" variant="ghost" disabled={saving} onClick={()=>setEditing(null)}>{gt`Cancel`}</Button>

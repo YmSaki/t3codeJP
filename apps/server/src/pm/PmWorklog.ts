@@ -23,7 +23,8 @@ interface Link {
   readonly wpId: string | null;
 }
 
-const choice = (plan: PmWorkPlan, wp: PmWorkPackage) => ({
+const choice = (plan: PmWorkPlan & {readonly pmTitle:string}, wp: PmWorkPackage) => ({
+  pmTitle: plan.pmTitle,
   pmThreadId: plan.pmThreadId,
   planId: plan.planId,
   revision: plan.revision,
@@ -39,15 +40,16 @@ export const make = Effect.gen(function* () {
   const currentPlans = Effect.fn("PmStore.currentWorklogPlans")(function* (targets: readonly Pick<Link,"pmThreadId"|"planId">[] | null) {
     const planIds = targets && [...new Set(targets.flatMap(t => t.planId ? [t.planId] : []))];
     if (planIds?.length === 0) return [];
-    const rows = yield* sql<{snapshot:string}>`
-      SELECT r.snapshot_json AS snapshot FROM pm_work_plan_revisions r
+    const rows = yield* sql<{snapshot:string; pmTitle:string}>`
+      SELECT r.snapshot_json AS snapshot, t.title AS "pmTitle" FROM pm_work_plan_revisions r
       JOIN (${owners}) c ON c.thread_id = r.pm_thread_id
+      JOIN orchestration_v2_projection_threads t ON t.thread_id = c.thread_id
       WHERE ${planIds ? sql`r.plan_id IN ${sql.in(planIds)}` : sql`1=1`}
         AND r.revision = (SELECT max(revision) FROM pm_work_plan_revisions
           WHERE pm_thread_id = r.pm_thread_id AND plan_id = r.plan_id)
       ORDER BY r.pm_thread_id, r.plan_id
     `;
-    return yield* Effect.forEach(rows, row=>PmWorkPlanStore.decodePlan(row.snapshot));
+    return yield* Effect.forEach(rows, row=>PmWorkPlanStore.decodePlan(row.snapshot).pipe(Effect.map(plan=>({...plan,pmTitle:row.pmTitle}))));
   });
   const localLinks = (runIds: readonly RunId[]) =>
     sql<Link>`
@@ -75,8 +77,12 @@ export const make = Effect.gen(function* () {
         continue;
       }
       const plan = plans.find(p => p.planId === link.planId && p.pmThreadId === link.pmThreadId);
-      const wp = plan?.packages.find(p => p.wpId === link.wpId && !p.withdrawn);
+      const wp = plan?.packages.find(p => p.wpId === link.wpId);
       if (!plan || !wp) continue;
+      if (wp.withdrawn) {
+        runs.push({runId, version, wp: {...choice(plan,wp),withdrawn:true}});
+        continue;
+      }
       let summary = totals.get(wp);
       if (!summary) {
         const intervals = yield* sql<{startedAt:string; endedAt:string; status:WorklogEntryStatus}>`
@@ -87,7 +93,7 @@ export const make = Effect.gen(function* () {
             AND l.wp_id = ${wp.wpId} AND e.source = 't3_run'
         `;
         const plannedMinutes = wp.plannedMinutes ?? null;
-        summary = { ...choice(plan, wp), plannedMinutes, ...compareWorkPackageTime(intervals, plannedMinutes, now) };
+        summary = { ...choice(plan, wp), withdrawn:false, plannedMinutes, ...compareWorkPackageTime(intervals, plannedMinutes, now) };
         totals.set(wp,summary);
       }
       runs.push({runId,version,wp:summary});

@@ -28,7 +28,7 @@ export function WorklogEstimates({entries,environmentId,cached}: {
       return <View key={runId} className="gap-1 px-4 py-3">
         {runIds.length > 1 && <Text className="text-xs text-foreground-muted">{runId}</Text>}
         {wp ? <>
-          <Text className="font-t3-medium text-sm text-foreground">{wp.planTitle} · {wp.key} {wp.title}</Text>
+          <Text className="font-t3-medium text-sm text-foreground">{wp.pmTitle} · {wp.planTitle} · {wp.key} {wp.title}</Text>
           {worklogComparisonRows(wp,m).map(row=><View className="flex-row justify-between gap-3" key={row.label}>
             <Text className="text-sm text-foreground-muted">{row.label}</Text>
             <Text className="font-t3-medium text-sm text-foreground">{row.value}</Text>

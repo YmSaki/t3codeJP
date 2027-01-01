@@ -317,6 +317,7 @@ export type PmWorklogTarget = typeof PmWorklogTarget.Type;
 
 const PmWorklogChoice = Schema.Struct({
   ...PmWorklogTarget.fields,
+  pmTitle: Schema.String,
   planTitle: planText,
   key: planKey,
   title: planText,
@@ -341,13 +342,16 @@ export const PmWorklogSnapshot = Schema.Struct({
   runs: Schema.Array(Schema.Struct({
     runId: RunId,
     version: NonNegativeInt,
-    wp: Schema.NullOr(Schema.Struct({
+    wp: Schema.NullOr(Schema.Union([
+      Schema.Struct({...PmWorklogChoice.fields, withdrawn: Schema.Literal(true)}),
+      Schema.Struct({
       ...PmWorklogChoice.fields,
+      withdrawn: Schema.Literal(false),
       plannedMinutes: Schema.NullOr(PlannedMinutes),
       actualMs: NonNegativeInt,
       differenceMs: Schema.NullOr(Schema.Int),
       running: Schema.Boolean,
-    })),
+    })])),
   })),
 });
 export type PmWorklogSnapshot = typeof PmWorklogSnapshot.Type;

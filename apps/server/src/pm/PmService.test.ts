@@ -1129,12 +1129,22 @@ it.effect("links local runs to the current work package and preserves comparison
     const initial = yield* pm.readWorklog(read);
     expect(initial.runs[0]?.wp).toBeNull();
     const target = initial.choices[0]!;
+    yield* pm.setThreadRole({threadId:otherPmThreadId,role:"pm"});
+    yield* sql`INSERT INTO orchestration_v2_projection_threads (
+      thread_id, project_id, title, default_provider, runtime_mode, interaction_mode,
+      created_at, updated_at, payload_json
+    ) VALUES (${otherPmThreadId},'other','Second PM','codex','agent','interactive',
+      '2027-01-01T00:00:00Z','2027-01-01T00:00:00Z','{}')`;
+    yield* pm.saveWorkPlan({...input,pmThreadId:otherPmThreadId});
+    const alternatives = yield* pm.readWorklog(read);
+    expect(alternatives.choices.map(c=>c.pmTitle).sort()).toEqual(["PM","Second PM"]);
+    const other = alternatives.choices.find(c=>c.pmThreadId === otherPmThreadId)!;
     const link = {environmentId:envLocal,runId,target,expectedVersion:0,unlink:false};
     yield* Effect.flip(pm.linkWorklog({...link,environmentId:EnvironmentId.make("peer")}));
     yield* Effect.flip(pm.linkWorklog({...link,runId:RunId.make("unknown")}));
     yield* pm.linkWorklog(link);
     yield* pm.linkWorklog(link);
-    expect((yield* pm.readWorklog(read)).runs[0]?.wp?.plannedMinutes).toBeNull();
+    expect((yield* pm.readWorklog(read)).runs[0]?.wp).toMatchObject({plannedMinutes:null});
     const revise = (expectedRevision:number, minutes?:number|null) => pm.saveWorkPlan({
       ...input, planId:plan.planId, expectedRevision, commandId:CommandId.make("edit-"+expectedRevision),
       packages:[{...entry,wpId:target.wpId,...(minutes===undefined ? {} : {plannedMinutes:minutes})}],
@@ -1148,15 +1158,23 @@ it.effect("links local runs to the current work package and preserves comparison
     expect(result.choices).toEqual([]);
     expect(result.runs[0]?.wp).toMatchObject({plannedMinutes:45,actualMs:1_800_000,differenceMs:-900_000});
     yield* revise(3,null);
-    expect((yield* pm.readWorklog(read)).runs[0]?.wp?.plannedMinutes).toBeNull();
-    const latest = {...link,target:{...target,revision:4}};
+    expect((yield* pm.readWorklog(read)).runs[0]?.wp).toMatchObject({plannedMinutes:null});
+    yield* pm.saveWorkPlan({...input,planId:plan.planId,expectedRevision:4,commandId:CommandId.make("withdraw"),
+      packages:[{...entry,wpId:target.wpId,withdrawn:true,plannedMinutes:60}]});
+    const withdrawn = yield* pm.readWorklog(read);
+    expect(withdrawn.choices).toEqual([other]);
+    expect(withdrawn.runs[0]?.wp).toEqual({...target,revision:5,withdrawn:true});
+    const latest = {...link,target:{...target,revision:5}};
     const unlink = {...latest,expectedVersion:1,unlink:true};
     yield* pm.linkWorklog(unlink);
     yield* pm.linkWorklog(unlink);
     yield* Effect.flip(pm.linkWorklog(latest));
     expect((yield* pm.readWorklog(read)).runs[0]).toEqual({runId,version:2,wp:null});
-    yield* pm.setThreadRole({threadId:pmThreadId,role:"standard"});
-    expect((yield* pm.readWorklog(read)).choices).toEqual([]);
     yield* Effect.flip(pm.linkWorklog({...latest,expectedVersion:2}));
+    yield* pm.linkWorklog({...link,target:other,expectedVersion:2});
+    expect((yield* pm.readWorklog(read)).runs[0]?.wp).toMatchObject({pmThreadId:otherPmThreadId,actualMs:1_200_000});
+    yield* pm.setThreadRole({threadId:otherPmThreadId,role:"standard"});
+    expect(yield* pm.readWorklog(read)).toEqual({choices:[],runs:[]});
+    yield* Effect.flip(pm.linkWorklog({...link,target:other,expectedVersion:3,unlink:true}));
   }).pipe(Effect.provide(makeTestLayer({localEnvironmentId:envLocal}))),
 );
