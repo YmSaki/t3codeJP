@@ -546,8 +546,7 @@ it.layer(
         };
 
         expect(yield* service.dispatchBatch(batch, options).pipe(Effect.flip)).toBeInstanceOf(
-          type PmSaveWorkPlanInput,
-  PmDispatchError,
+          PmDispatchError,
         );
         expect(models).toEqual(["gpt-5-mini", null]);
         const partial = yield* service.getBoardSnapshot(retryPm);

@@ -44,7 +44,7 @@ export function PmWorkPlans({environmentId,pmThreadId}:Target){
     </div>
     <p className="text-muted-foreground">{gt`Progress is recorded manually. Saving does not start work.`}</p>
     {editing!==undefined && canSave ? <PlanEditor environmentId={environmentId} pmThreadId={pmThreadId} plan={editing}
-      close={(saved)=>{edit(undefined);if(saved)select({planId:saved.planId});}}/> :
+      onConflict={plans.refresh} close={(saved)=>{edit(undefined);if(saved)select({planId:saved.planId});}}/> :
     plans.error || detail.error ? <p role="alert">{gt`Could not load work plans.`} <Button size="xs" variant="outline" onClick={()=>{plans.refresh();detail.refresh();}}>{gt`Retry`}</Button></p> :
     <>
       {plans.data?.length===0 ? <p>{gt`No work plans yet.`}</p>:null}
@@ -58,7 +58,7 @@ export function PmWorkPlans({environmentId,pmThreadId}:Target){
           <span>{gt`Revision`} {plan.revision} / {latest.revision}</span>
           {plan.revision>1 ? <Button size="xs" variant="outline" onClick={()=>select({planId:plan.planId,revision:plan.revision-1})}>{gt`Previous`}</Button>:null}
           {plan.revision!==latest.revision ? <Button size="xs" variant="outline" onClick={()=>select({planId:plan.planId})}>{gt`Latest`}</Button> :
-            canSave ? <Button size="xs" variant="outline" onClick={()=>edit(plan)}>{gt`Edit plan`}</Button>:null}
+            canSave ? <Button size="xs" variant="outline" disabled={plans.isPending || detail.isPending} onClick={()=>edit(plan)}>{gt`Edit plan`}</Button>:null}
         </div>
         {plan.revision!==latest.revision ? <strong>{plan.title} · {plan.total}</strong>:null}
         {plan.packages.map(wp=><details key={wp.wpId} className="border-t border-border pt-2 wrap-anywhere">
@@ -78,7 +78,7 @@ export function PmWorkPlans({environmentId,pmThreadId}:Target){
   </section>
 }
 
-function PlanEditor({environmentId,pmThreadId,plan,close}:Target & {plan:PmWorkPlan|null;close:(saved?:PmWorkPlan)=>void}){
+function PlanEditor({environmentId,pmThreadId,plan,close,onConflict}:Target & {onConflict:()=>void;plan:PmWorkPlan|null;close:(saved?:PmWorkPlan)=>void}){
   const gt=useGT();
   const m=useMessages();
   const save=useAtomCommand(pmBoardEnvironment.saveWorkPlan,{reportFailure:false});
@@ -110,6 +110,7 @@ function PlanEditor({environmentId,pmThreadId,plan,close}:Target & {plan:PmWorkP
       if(result._tag==="Success"){close(result.value);return;}
       const cause=squashAtomCommandFailure(result);
       const reason=cause instanceof PmWorkPlanError ? cause.reason : null;
+      if(reason==="conflict")onConflict();
       setError(reason==="conflict" ? gt`The plan changed. Cancel and reopen the latest revision.`:
         reason==="dependency"?gt`Check for missing, withdrawn or circular dependencies.`:
         reason==="invalid"?invalid:gt`Could not save the plan. Retry or check your access.`);
