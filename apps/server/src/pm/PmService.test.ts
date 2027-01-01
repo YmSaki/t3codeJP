@@ -15,6 +15,7 @@ import type {
   OrchestrationV2Run,
 } from "@t3tools/contracts/orchestrationV2";
 import {
+  type PmSaveWorkPlanInput,
   PmDispatchError,
   type PmWorkerPolicy,
   type WorkerContextBrief,
@@ -35,6 +36,7 @@ import { runPmWorkerStatusSync } from "./PmRuntimeWiring.ts";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import type { DirectAppOwnedTaskSummary } from "../orchestration-v2/ProjectionStore.ts";
+import migrate207 from "../persistence/Migrations/207_PmWorkPlans.ts";
 import migrate107 from "../persistence/Migrations/107_PmOrchestration.ts";
 import migrate112 from "../persistence/Migrations/112_PmDispatchIdempotency.ts";
 import * as PmService from "./PmService.ts";
@@ -544,7 +546,8 @@ it.layer(
         };
 
         expect(yield* service.dispatchBatch(batch, options).pipe(Effect.flip)).toBeInstanceOf(
-          PmDispatchError,
+          type PmSaveWorkPlanInput,
+  PmDispatchError,
         );
         expect(models).toEqual(["gpt-5-mini", null]);
         const partial = yield* service.getBoardSnapshot(retryPm);
@@ -1033,3 +1036,62 @@ it.effect("lists and stops the PM thread's delegated tasks only when asked", () 
     expect(state.calls[1]).toEqual(["task-queued"]);
   }).pipe(Effect.provide(makeTestLayer(state.options)));
 });
+it.effect("keeps PM plan revisions atomic across retries, stale edits and changes of role", () =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    yield* migrate107;
+    yield* migrate112;
+    const pm = yield* PmService.PmService;
+    yield* pm.setThreadRole({threadId:pmThreadId,role:"pm"});
+    yield* migrate207;
+    yield* sql`CREATE TABLE orchestration_v2_projection_threads (thread_id TEXT PRIMARY KEY, deleted_at TEXT)`;
+    const request:PmSaveWorkPlanInput = {
+      pmThreadId, commandId:CommandId.make("plan-create"),planId:null,expectedRevision:0,title:"Release",
+      packages: ["156","157","158","159","160","161"].map((key,i)=>({
+        wpId:null,key,title:key,path:["Web"], requirement:"Accessible", specification:"Keyboard support",
+        dependencies:i === 0 ? [] : ["156"],issues:[i===1?"#156":"#"+key],
+        stage:i===0?"review":i===1||i===4?"implementing":"preparing",
+        waiting:i===2?"Install":null, withdrawn:false,
+      })),
+    };
+    expect((yield* Effect.flip(pm.saveWorkPlan(request))).reason).toBe("unavailable");
+    yield* sql`INSERT INTO orchestration_v2_projection_threads (thread_id) VALUES (${pmThreadId}), (${otherPmThreadId})`;
+    expect(yield* pm.listWorkPlans(pmThreadId)).toEqual([]);
+    const [first,retry] = yield* Effect.all([pm.saveWorkPlan(request),pm.saveWorkPlan(request)], {concurrency:"unbounded"});
+    expect(retry).toEqual(first);
+    expect(first.total).toBe(6);
+    expect(first.counts).toEqual([{stage:"review",count:1},{stage:"implementing",count:2},{stage:"preparing",count:3}]);
+    expect(new Set(first.packages.map(wp=>wp.wpId)).size).toBe(6);
+    expect((yield* Effect.flip(pm.saveWorkPlan({...request,title:"Different"}))).reason).toBe("conflict");
+    const edit = {...request,commandId:CommandId.make("edit"),planId:first.planId,expectedRevision:1,packages:first.packages};
+    const changeFirst = (patch:Partial<(typeof first.packages)[number]>) => [
+      {...first.packages[0]!, ...patch}, ...first.packages.slice(1),
+    ];
+    for(const dependencies of [["157"],["156"],["404"]]){
+      expect((yield* Effect.flip(pm.saveWorkPlan({...edit, packages:changeFirst({dependencies})}))).reason).toBe("dependency");
+    }
+    expect((yield* Effect.flip(pm.saveWorkPlan({...edit,packages:changeFirst({wpId:"foreign"})}))).reason).toBe("invalid");
+    const updated = {...edit, packages:changeFirst({stage:"fixing",specification:"Tab order"})};
+    const results=yield* Effect.forEach(["a","b"], id=>Effect.result(pm.saveWorkPlan({...updated,commandId:CommandId.make(id)})),{concurrency:"unbounded"});
+    expect(results.map(r=>r._tag).sort()).toEqual(["Failure","Success"]);
+    const lookup={pmThreadId,planId:first.planId};
+    const latest=yield* pm.getWorkPlan(lookup);
+    expect(latest.revision).toBe(2);
+    expect(latest.total).toBe(6);
+    expect(latest.packages).toEqual(updated.packages);
+    expect(yield* pm.saveWorkPlan(request)).toEqual(first);
+    expect(yield* pm.getWorkPlan({...lookup,revision:1})).toEqual(first);
+    yield* pm.setThreadRole({threadId:otherPmThreadId,role:"pm"});
+    expect((yield* Effect.flip(pm.getWorkPlan({...lookup,pmThreadId:otherPmThreadId}))).reason).toBe("unavailable");
+    yield* pm.setThreadRole({threadId:pmThreadId,role:"standard"});
+    expect((yield* Effect.flip(pm.listWorkPlans(pmThreadId))).reason).toBe("unavailable");
+    expect((yield* Effect.flip(pm.saveWorkPlan(request))).reason).toBe("unavailable");
+    yield* pm.setThreadRole({threadId:pmThreadId,role:"pm"});
+    const completed=yield* pm.saveWorkPlan({...edit,expectedRevision:2,
+      packages:latest.packages.map((wp,i)=>i===0?{...wp,stage:"merged"}:i===1?{...wp,stage:"closed"}:i===2?{...wp,withdrawn:true}:wp)});
+    expect((yield* pm.listWorkPlans(pmThreadId))).toMatchObject([{total:5,revision:3,counts:[{stage:"merged",count:1},{stage:"closed",count:1},{stage:"preparing",count:2},{stage:"implementing",count:1}]}]);
+    expect((yield* Effect.flip(pm.saveWorkPlan({...edit,commandId:CommandId.make("revert"),expectedRevision:completed.revision}))).reason).toBe("invalid");
+    yield* sql`UPDATE orchestration_v2_projection_threads SET deleted_at='deleted'`;
+    expect((yield* Effect.flip(pm.getWorkPlan(lookup))).reason).toBe("unavailable");
+  }).pipe(Effect.provide(makeTestLayer())),
+);

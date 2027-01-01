@@ -251,13 +251,13 @@ export type PmWorkStage = typeof PmWorkStage.Type;
 const planText = TrimmedNonEmptyString.check(Schema.isMaxLength(4096));
 const planKey = TrimmedNonEmptyString.check(Schema.isMaxLength(128));
 const workPackageFields = {
-  key: planKey,
+  key: planKey.check(Schema.isPattern(/^[^,]+$/u)),
   title: planText,
-  path: Schema.Array(planKey).check(Schema.isMaxLength(16)),
+  path: Schema.Array(planKey.check(Schema.isPattern(/^[^/]+$/u))).check(Schema.isMaxLength(16)),
   requirement: planText,
   specification: planText,
   dependencies: Schema.Array(planKey).check(Schema.isMaxLength(256)),
-  issues: Schema.Array(planKey).check(Schema.isMaxLength(64)),
+  issues: Schema.Array(planKey.check(Schema.isPattern(/^[^,]+$/u))).check(Schema.isMaxLength(64)),
   stage: PmWorkStage,
   waiting: Schema.NullOr(planText),
   withdrawn: Schema.Boolean,

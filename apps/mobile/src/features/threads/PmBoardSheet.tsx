@@ -30,6 +30,7 @@ import { useEnvironmentQuery } from "../../state/query";
 import { readEnvironmentScope, useEnvironmentScope } from "../../state/session";
 import { threadEnvironment } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
+import { PmWorkPlans } from "./PmWorkPlans";
 import { PendingApprovalCard } from "./PendingApprovalCard";
 
 const STATUS_LABELS = {
@@ -214,6 +215,9 @@ export function PmBoardSheet({
               </View>
               {delegations !== null ? (
                 <Stat label={gt`Active delegated tasks`} value={String(delegations.activeCount)} />
+              ) : null}
+              {board.data.role === "pm" && capabilities?.pmWorkPlans && board.error === null ? (
+                <PmWorkPlans key={JSON.stringify([environmentId,pmThreadId])} environmentId={environmentId} pmThreadId={pmThreadId} />
               ) : null}
               {approvals.length > 0 ? (
                 <View className="gap-3">

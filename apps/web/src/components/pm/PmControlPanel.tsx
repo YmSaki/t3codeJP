@@ -32,6 +32,7 @@ import {
 } from "lucide-react";
 import { useState } from "react";
 
+import { PmWorkPlans } from "./PmWorkPlans";
 import { useNowMinuteMs } from "~/hooks/useNowMinute";
 import {
   buildPmPendingInbox,
@@ -375,6 +376,9 @@ export function PmControlPanel(props: PmControlPanelProps) {
             </Alert>
           ) : null}
 
+          {board?.role === "pm" && capabilities?.pmWorkPlans && error === null ? (
+            <PmWorkPlans key={JSON.stringify([props.environmentId,props.pmThreadId])} environmentId={props.environmentId} pmThreadId={props.pmThreadId} />
+          ) : null}
           {board?.killSwitchActive ? (
             <Alert variant="warning">
               <OctagonAlertIcon className="size-4" aria-hidden />

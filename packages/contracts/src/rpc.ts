@@ -589,6 +589,7 @@ import {
   MetaProjectUpdateResult,
 } from "./metaProject.ts";
 import {
+  PmGetWorkPlanInput, PmWorkPlanSummary, PmSaveWorkPlanInput, PmWorkPlan, PmWorkPlanError,
   PmBoardDelegatedTask,
   PmBoardWorkerSummary,
   PmDispatchBatchInput,
@@ -976,6 +977,9 @@ export const WS_METHODS = {
 
   kanbanListBoard: "kanban.listBoard",
   kanbanMoveCard: "kanban.moveCard",
+  pmListWorkPlans: "pm.listWorkPlans",
+  pmGetWorkPlan: "pm.getWorkPlan",
+  pmSaveWorkPlan: "pm.saveWorkPlan",
   pmGetBoard: "pm.getBoard",
   pmSetRole: "pm.setRole",
   pmSetKillSwitch: "pm.setKillSwitch",
@@ -3320,6 +3324,22 @@ const WsKanbanMoveCardRpc = Rpc.make(WS_METHODS.kanbanMoveCard, {
   error: Schema.Union([GithiveKanbanError, EnvironmentAuthorizationError]),
 });
 
+const workPlanError = Schema.Union([PmWorkPlanError, EnvironmentAuthorizationError]);
+const WsPmListWorkPlansRpc = Rpc.make(WS_METHODS.pmListWorkPlans, {
+  payload: Schema.Struct({pmThreadId: ThreadId}),
+  success: Schema.Array(PmWorkPlanSummary),
+  error: workPlanError,
+});
+const WsPmGetWorkPlanRpc = Rpc.make(WS_METHODS.pmGetWorkPlan, {
+  payload: PmGetWorkPlanInput,
+  success: PmWorkPlan,
+  error: workPlanError,
+});
+const WsPmSaveWorkPlanRpc = Rpc.make(WS_METHODS.pmSaveWorkPlan, {
+  payload: PmSaveWorkPlanInput,
+  success: PmWorkPlan,
+  error: workPlanError,
+});
 const WsPmGetBoardRpc = Rpc.make(WS_METHODS.pmGetBoard, {
   payload: Schema.Struct({ pmThreadId: ThreadId }),
   success: Schema.Struct({
@@ -4014,6 +4034,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsMetaProjectsGetRollupRpc,
   WsKanbanListBoardRpc,
   WsKanbanMoveCardRpc,
+  WsPmListWorkPlansRpc, WsPmGetWorkPlanRpc, WsPmSaveWorkPlanRpc,
   WsPmGetBoardRpc,
   WsPmSetRoleRpc,
   WsPmSetKillSwitchRpc,

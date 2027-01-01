@@ -22,6 +22,7 @@ import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as SqlSchema from "effect/sql/SqlSchema";
+import * as PmWorkPlanStore from "./PmWorkPlanStore.ts";
 
 export const DEFAULT_PM_WORKER_POLICY: PmWorkerPolicy = {
   maxConcurrentWorkers: 4,
@@ -116,7 +117,7 @@ export interface PmUpdateWorkerProgressInput {
 
 export class PmStore extends Context.Service<
   PmStore,
-  {
+  PmWorkPlanStore.Operations & {
     readonly getConfig: (
       threadId: ThreadId,
     ) => Effect.Effect<PmThreadConfigRecord | null, PmStoreError>;
@@ -568,6 +569,7 @@ const make = Effect.gen(function* () {
   });
 
   return PmStore.of({
+    ...(yield* PmWorkPlanStore.make),
     getConfig,
     listPmThreadsByMetaProject,
     upsertConfig,
