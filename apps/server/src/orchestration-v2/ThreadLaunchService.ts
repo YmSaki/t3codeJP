@@ -167,6 +167,7 @@ type PreparationInput = Pick<
   | "workspaceStrategy"
   | "initialMessage"
   | "linkOrigin"
+  | "delegatedFrom"
   | "projectCheckStartedAt"
 > & {
   readonly reusedWorktree?: { readonly baseRef: string };
@@ -1564,7 +1565,8 @@ const make = Effect.gen(function* () {
           if (
             tracked &&
             createdWorktreePath &&
-            ((cancelled && !workspaceReleased) || !workspaceRecorded)
+            (!workspaceRecorded ||
+              (cancelled && !workspaceReleased && input.delegatedFrom === undefined))
           ) {
             const removedPath = createdWorktreePath;
             const removedBranch = createdBranch;
@@ -2125,7 +2127,11 @@ const make = Effect.gen(function* () {
                 : retryStrategy;
           // The thread's link decides, as it does when preparation is retried: a request
           // that reuses a thread names none.
-          const { linkOrigin: _requestLinkOrigin, ...preparation } = input;
+          const {
+            linkOrigin: _requestLinkOrigin,
+            delegatedFrom: _requestParent,
+            ...preparation
+          } = input;
           // The accepted run's message says who asked, as it does when preparation is
           // retried: a request that repeats the launch may name someone else.
           const acceptedRun = current?.runs.find((run) => run.id === runId);
@@ -2157,6 +2163,9 @@ const make = Effect.gen(function* () {
               commandId,
               ...askedBy,
               workspaceStrategy: preparationStrategy,
+              ...(committedThread.delegatedFrom === undefined
+                ? {}
+                : { delegatedFrom: committedThread.delegatedFrom }),
               ...(committedThread.linkOrigin === undefined
                 ? {}
                 : { linkOrigin: committedThread.linkOrigin }),
@@ -2271,6 +2280,7 @@ const make = Effect.gen(function* () {
         commandId: input.commandId,
         projectId: thread.projectId,
         workspaceStrategy: reuse?.strategy ?? workspacePreparation,
+        ...(thread.delegatedFrom === undefined ? {} : { delegatedFrom: thread.delegatedFrom }),
         ...(thread.linkOrigin === undefined ? {} : { linkOrigin: thread.linkOrigin }),
         ...askedByAgent(thread, message),
         ...(reuse === null ? {} : { reusedWorktree: reuse.reusedWorktree }),

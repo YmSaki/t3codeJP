@@ -1,3 +1,11 @@
+import * as PmRuntimeWiring from "../pm/PmRuntimeWiring.ts";
+import * as PmService from "../pm/PmService.ts";
+import * as PmStore from "../pm/PmStore.ts";
+import * as PmHandlers from "../mcp/toolkits/pm/handlers.ts";
+import { PmToolkit } from "../mcp/toolkits/pm/tools.ts";
+import * as MetaProjectService from "../metaProject/MetaProjectService.ts";
+import * as MetaProjectStore from "../metaProject/MetaProjectStore.ts";
+import * as TextGeneration from "../textGeneration/TextGeneration.ts";
 import { layerDelegationIsolation } from "../pm/PmService.testkit.ts";
 import * as SecretStorePlatform from "../auth/SecretStorePlatform.ts";
 import * as DocumentText from "../provider/DocumentText.ts";
@@ -671,7 +679,7 @@ const boxToolkitLayer = (thread: BoxThread, options?: BoxOptions) => {
     );
     const layerOrchestrator = ProviderReplayHarness.layerWithRegistry(
       { name: "remote-delegation-box" },
-      ProviderAdapterRegistry.layerFromAdapters([]),
+      ProviderAdapterRegistry.layerFromAdapters([adapter]),
       {
         databaseLayer: layerDatabase,
         runEffectWorker: false,
@@ -749,8 +757,9 @@ const boxToolkitLayer = (thread: BoxThread, options?: BoxOptions) => {
     Effect.map(ThreadLaunch.ThreadLaunchService, (real) =>
       ThreadLaunch.ThreadLaunchService.of({
         ...real,
-        launch: (input) =>
-          Ref.get(thread.runless).pipe(
+        launch: (input) => {
+          if (workspaceRoot !== undefined) return real.launch(input);
+          return Ref.get(thread.runless).pipe(
             Effect.flatMap((runless) =>
               Ref.set(thread.launched, input.threadId!).pipe(
                 Effect.andThen(Ref.set(thread.linkOrigin, input.linkOrigin ?? null)),
@@ -786,7 +795,8 @@ const boxToolkitLayer = (thread: BoxThread, options?: BoxOptions) => {
                 }),
               ),
             ),
-          ),
+          );
+        },
       }),
     ),
   );
@@ -819,6 +829,22 @@ const boxToolkitLayer = (thread: BoxThread, options?: BoxOptions) => {
     Layer.provide(layerBoxThreads),
     Layer.provide(layerBoxLaunches),
     Layer.provide(
+      Layer.fresh(ThreadLaunch.layer).pipe(
+        Layer.provide(
+          Layer.effect(
+            TextGeneration.TextGeneration,
+            Effect.map(TextGeneration.TextGeneration, (real) =>
+              TextGeneration.TextGeneration.of({
+                ...real,
+                generateBranchName: () => Effect.succeed({ branch: "worker" }),
+                generateThreadTitle: () => Effect.succeed({ title: "Worker" }),
+              }),
+            ),
+          ),
+        ),
+      ),
+    ),
+    Layer.provide(
       Layer.effect(
         ManagedProjectFolders.ManagedProjectFolders,
         Effect.map(ManagedProjectFolders.ManagedProjectFolders, (real) =>
@@ -845,6 +871,21 @@ const boxToolkitLayer = (thread: BoxThread, options?: BoxOptions) => {
           }),
         ),
       ),
+    ),
+    Layer.provide(
+      Layer.effectDiscard(
+        Effect.gen(function* () {
+          if (workspaceRoot === undefined) return;
+          const service = yield* ProjectService.ProjectService;
+          yield* service.create({
+            commandId: CommandId.make("project:box:create"),
+            projectId: boxProject,
+            title: "app",
+            workspaceRoot,
+          });
+          yield* Ref.set(thread.real, yield* ThreadManagement.ThreadManagementService);
+        }),
+      ).pipe(Layer.orDie),
     ),
     Layer.provide(layerBoxSupport),
     Layer.provide(layerBoxCore),
@@ -952,7 +993,16 @@ const makeLaptop = (
         remoteUrl: "git@github.com:acme/app.git",
       },
     };
-    const layerHere = McpHttpServer.layerOrchestratorToolkit.pipe(
+    const layerPm = PmRuntimeWiring.layer.pipe(
+      Layer.provideMerge(MetaProjectService.layer.pipe(Layer.provide(MetaProjectStore.layer))),
+      Layer.provide(PmStore.layer),
+      Layer.provide(layerDatabase),
+    );
+    const layerHere = Layer.merge(
+      McpHttpServer.layerOrchestratorToolkit,
+      McpHttpServer.toolkitRegistration(PmToolkit, PmHandlers.layer),
+    ).pipe(
+      Layer.provideMerge(layerPm),
       Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
       Layer.provideMerge(
         RemoteDelegation.layer.pipe(
@@ -1000,7 +1050,6 @@ const makeLaptop = (
       Layer.provide(Layer.succeedContext(linking)),
       Layer.provide(NodeCrypto.layer),
       Layer.provideMerge(layerThreads),
-      Layer.provide(layerDelegationIsolation()),
       Layer.provide(
         ServerConfig.layerTest(process.cwd(), { prefix: "t3-remote-delegation-laptop-" }).pipe(
           Layer.provide(NodeServices.layer),
@@ -1012,6 +1061,8 @@ const makeLaptop = (
     const here = yield* Layer.build(layerHere);
     const server = Context.get(here, McpServer.McpServer);
     return {
+      pm: Context.get(here, PmService.PmService),
+      metaProjects: Context.get(here, MetaProjectService.MetaProjectService),
       links: Context.get(linking, PeerLinks.PeerLinks),
       orchestrator: Context.get(here, Orchestrator.OrchestratorV2),
       remote: Context.get(here, RemoteDelegation.RemoteDelegation),
@@ -2785,67 +2836,211 @@ it.effect("a task cancelled while the box is unreachable is stopped there after 
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );
 
-it.effect("delegations stay in the peer project root unless worktree isolation is asked for", () =>
-  Effect.scoped(
+it.live(
+  "isolates both PM entry points on the peer and reuses a lost launch after the default moves",
+  () =>
     Effect.gen(function* () {
-      const fileSystem = yield* FileSystem.FileSystem;
-      const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
-      const repo = yield* fileSystem.makeTempDirectoryScoped({
-        prefix: "t3-remote-delegation-repo-",
-      });
-      const runGit = (args: ReadonlyArray<string>) =>
-        spawner
-          .exitCode(ChildProcess.make("git", [...args], { cwd: repo }))
-          .pipe(Effect.tap((code) => Effect.sync(() => expect(code).toBe(0))));
-      yield* runGit(["init", "-b", "main"]);
-      yield* runGit([
-        "-c",
-        "user.email=test@example.com",
-        "-c",
-        "user.name=Test",
-        "commit",
-        "--allow-empty",
-        "-m",
-        "init",
-      ]);
-      // The peer defaults new threads to worktrees, which a task without worktree isolation must not inherit.
-      const { thread, a } = yield* setupDelegation({
-        box: { defaultThreadEnvMode: "worktree", workspaceRoot: repo },
-      });
-      const target = {
-        environmentId: box.environmentId,
-        providerInstanceId: instanceId,
-        model: "gpt-5.4",
+      const transport = yield* FetchHttpClient.Fetch;
+      let drop = false;
+      let lost = "";
+      const fetch: typeof globalThis.fetch = async (input, init) => {
+        const body = init?.body instanceof Uint8Array ? new TextDecoder().decode(init.body) : "";
+        const response = await transport(input, init);
+        if (drop && body.includes('"t3_thread_launch"')) {
+          lost = await response.text();
+          return new Response(null, { status: 503 });
+        }
+        return response;
       };
+      return yield* Effect.scoped(
+        Effect.gen(function* () {
+          const fileSystem = yield* FileSystem.FileSystem;
+          const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+          const repo = yield* fileSystem.makeTempDirectoryScoped({
+            prefix: "t3-remote-delegation-repo-",
+          });
+          const output = (cwd: string, args: string[]) =>
+            spawner
+              .string(ChildProcess.make("git", args, { cwd }))
+              .pipe(Effect.map((s) => s.trim()));
+          const runGit = (args: ReadonlyArray<string>) =>
+            spawner
+              .exitCode(ChildProcess.make("git", [...args], { cwd: repo }))
+              .pipe(Effect.tap((code) => Effect.sync(() => expect(code).toBe(0))));
+          yield* runGit(["init", "-b", "main"]);
+          const commit = (message: string) =>
+            runGit([
+              "-c",
+              "user.email=test@example.com",
+              "-c",
+              "user.name=Test",
+              "commit",
+              "--allow-empty",
+              "-m",
+              message,
+            ]);
+          yield* commit("init");
+          // The peer defaults new threads to worktrees, which a task without worktree isolation must not inherit.
+          const { thread, a } = yield* setupDelegation({
+            box: { defaultThreadEnvMode: "worktree", workspaceRoot: repo },
+          });
+          const target = {
+            environmentId: box.environmentId,
+            providerInstanceId: instanceId,
+            model: "gpt-5.4",
+          };
 
-      const shared = yield* a.call("delegate_task", {
-        task: "Inspect the repo in place.",
-        target,
-        isolation: "shared",
-        clientRequestId: "shared",
-      });
-      expect(shared.isError, JSON.stringify(shared.content)).toBe(false);
-      expect((yield* Ref.get(thread.launchedWith))?.workspaceStrategy).toEqual({ type: "root" });
+          const threads = (yield* Ref.get(thread.real))!;
+          const childOf = (response: { structuredContent?: unknown }) =>
+            (response.structuredContent as { remoteChild: { threadId: ThreadId } }).remoteChild
+              .threadId;
+          for (const isolation of ["shared", undefined]) {
+            const result = yield* a.call("delegate_task", {
+              task: "Inspect in place",
+              target,
+              clientRequestId: isolation ?? "omitted",
+              ...(isolation === undefined ? {} : { isolation }),
+            });
+            expect(result.isError, JSON.stringify(result.content)).toBe(false);
+            expect(
+              (yield* threads.getThreadProjection(childOf(result))).thread.worktreePath,
+            ).toBeNull();
+          }
+          const { metaProject } = yield* a.metaProjects.create({
+            title: "Test",
+            members: [{ environmentId: box.environmentId, projectId: boxProject, role: "api" }],
+          });
+          yield* a.pm.setThreadRole({
+            threadId: parentThreadId,
+            role: "pm",
+            metaProjectId: metaProject.id,
+          });
+          const pmShared = yield* a.call("delegate_task", {
+            task: "deny",
+            target,
+            isolation: "shared",
+            clientRequestId: "pm-shared",
+          });
+          expect(pmShared.isError, JSON.stringify(pmShared.content)).toBe(true);
+          const isolated = {
+            task: "Edit in a separate worktree.",
+            target,
+            clientRequestId: "worktree",
+          };
+          const unpinned = yield* a.call("delegate_task", isolated);
+          expect(unpinned.isError, JSON.stringify(unpinned.content)).toBe(true);
+          expect(JSON.stringify(unpinned.content)).toContain("no remote");
+          yield* runGit(["init", "--bare", "origin.git"]);
+          yield* runGit(["remote", "add", "origin", "./origin.git"]);
+          yield* runGit(["push", "origin", "main"]);
+          yield* runGit(["symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main"]);
+          yield* runGit(["checkout", "-b", "local"]);
+          yield* commit("local");
+          const base = yield* output(repo, ["rev-parse", "main"]);
+          expect(base).not.toBe(yield* output(repo, ["rev-parse", "HEAD"]));
+          const batch = (useWorktree?: boolean) =>
+            a.call("pm_dispatch_batch", {
+              commandId: "batch-" + String(useWorktree),
+              items: [
+                {
+                  clientKey: "api",
+                  title: "Edit API",
+                  targetRepoRole: "api",
+                  providerInstanceId: instanceId,
+                  model: "gpt-5.4",
+                  ...(useWorktree === undefined ? {} : { useWorktree }),
+                  brief: {
+                    objective: "Edit",
+                    background: "",
+                    constraints: [],
+                    relatedFiles: [],
+                    completionCriteria: ["Done"],
+                    verificationCommands: [],
+                  },
+                },
+              ],
+            });
+          const denied = yield* batch(false);
+          expect(denied.structuredContent, JSON.stringify(denied.content)).toMatchObject({
+            rejected: [{ reason: "worktree_required" }],
+          });
+          drop = true;
+          const dropped = yield* a.call("delegate_task", { ...isolated, clientRequestId: "lost" });
+          expect(dropped.isError, JSON.stringify(dropped.content)).toBe(true);
+          expect(lost).toContain("threadId");
+          drop = false;
+          const [worktree, other] = yield* Effect.all(
+            [a.call("delegate_task", isolated), batch()],
+            {
+              concurrency: "unbounded",
+            },
+          );
+          expect(other.structuredContent, JSON.stringify(other.content)).toMatchObject({
+            dispatched: [{ useWorktree: true }],
+          });
+          expect(worktree.isError, JSON.stringify(worktree.content)).toBe(false);
+          const child = childOf(worktree);
+          const batchChild = (other.structuredContent as { dispatched: [{ threadId: ThreadId }] })
+            .dispatched[0].threadId;
+          const prepared = Effect.fn("remoteTest.prepared")(function* (threadId: ThreadId) {
+            yield* threads.streamStoredEventsFrom({ threadId }).pipe(
+              Stream.filter(
+                ({ event }) => event.type === "run.updated" && event.payload.status !== "preparing",
+              ),
+              Stream.runHead,
+            );
+            const projection = yield* threads.getThreadProjection(threadId);
+            expect(projection.runs).toHaveLength(1);
+            expect(projection.runs[0]?.status, JSON.stringify(projection.turnItems)).toBe(
+              "starting",
+            );
+            expect(projection.thread.branch).not.toBeNull();
+            expect(projection.thread.worktreePath).not.toBeNull();
+            expect(yield* output(projection.thread.worktreePath!, ["rev-parse", "HEAD"])).toBe(
+              base,
+            );
+            return projection;
+          });
+          const first = yield* prepared(child);
+          const second = yield* prepared(batchChild);
+          expect(first.thread.branch).not.toBe(second.thread.branch);
+          expect(first.thread.worktreePath).not.toBe(second.thread.worktreePath);
 
-      const omitted = yield* a.call("delegate_task", {
-        task: "Inspect the repo with default isolation.",
-        target,
-        clientRequestId: "omitted",
-      });
-      expect(omitted.isError, JSON.stringify(omitted.content)).toBe(false);
-      expect((yield* Ref.get(thread.launchedWith))?.workspaceStrategy).toEqual({ type: "root" });
-
-      const worktree = yield* a.call("delegate_task", {
-        task: "Edit in a separate worktree.",
-        target,
-        isolation: "worktree",
-        clientRequestId: "worktree",
-      });
-      expect(worktree.isError, JSON.stringify(worktree.content)).toBe(false);
-      expect((yield* Ref.get(thread.launchedWith))?.workspaceStrategy).toMatchObject({
-        type: "worktree",
-        startFromOrigin: true,
-      });
+          yield* runGit(["push", "origin", "HEAD:main"]);
+          const retried = yield* a.call("delegate_task", { ...isolated, clientRequestId: "lost" });
+          expect(retried.isError, JSON.stringify(retried.content)).toBe(false);
+          const recovered = childOf(retried);
+          expect(lost).toContain(recovered);
+          const recoveredProjection = yield* prepared(recovered);
+          expect(lost).toContain(recoveredProjection.runs[0]!.id);
+          expect(
+            (yield* output(repo, ["worktree", "list", "--porcelain"])).match(/^worktree /gm),
+          ).toHaveLength(4);
+          const artifact = recoveredProjection.thread.worktreePath! + "/partial.txt";
+          yield* fileSystem.writeFileString(artifact, "progress");
+          const cancel = yield* a.call("task_cancel", {
+            taskId: (retried.structuredContent as { taskId: NodeId }).taskId,
+          });
+          expect(cancel.isError, JSON.stringify(cancel.content)).toBe(false);
+          const stopped = yield* threads.getThreadProjection(recovered);
+          expect(stopped.runs[0]?.status).toMatch(/interrupted|cancelled/);
+          expect(stopped.thread.worktreePath).toBe(recoveredProjection.thread.worktreePath);
+          const follow = yield* a.call("t3_thread_send", {
+            environmentId: box.environmentId,
+            threadId: recovered,
+            message: "Continue this WP",
+            clientRequestId: "resume",
+          });
+          expect(follow.isError, JSON.stringify(follow.content)).toBe(false);
+          const resumed = yield* threads.getThreadProjection(recovered);
+          expect(resumed.runs).toHaveLength(2);
+          expect(resumed.thread.worktreePath).toBe(stopped.thread.worktreePath);
+          expect(resumed.thread.branch).toBe(stopped.thread.branch);
+          expect(yield* fileSystem.readFileString(artifact)).toBe("progress");
+        }),
+      ).pipe(
+        Effect.provide(Layer.merge(NodeHttpServer.layerTest, NodeServices.layer)),
+        Effect.provideService(FetchHttpClient.Fetch, fetch),
+      );
     }),
-  ).pipe(Effect.provide(Layer.merge(NodeHttpServer.layerTest, NodeServices.layer))),
 );

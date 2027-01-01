@@ -1,6 +1,12 @@
 import { assert, it } from "@effect/vitest";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
-import { CommandId, MessageId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import {
+  CommandId,
+  EnvironmentId,
+  MessageId,
+  ProjectId,
+  ThreadId,
+} from "@t3tools/contracts/baseSchemas";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
@@ -677,7 +683,13 @@ it.live.each([
     holdsAgent: true,
     expected: { phase: "cancelled", script: "skipped", keepsWorktree: false },
   },
-])("Stop $name", ({ holdsAgent, expected }) =>
+  {
+    name: "keeps a delegated checkout while cancelling its setup",
+    holdsAgent: true,
+    delegated: true,
+    expected: { phase: "cancelled", script: "skipped", keepsWorktree: true },
+  },
+])("Stop $name", ({ holdsAgent, expected, delegated }) =>
   withGitRepo("launch-stop-setup-", ({ repo }) =>
     Effect.gen(function* () {
       const scriptStarted = yield* Deferred.make<void>();
@@ -703,15 +715,38 @@ it.live.each([
         const launches = yield* ThreadLaunch.ThreadLaunchService;
         const tracker = yield* WorktreeSetupTracker.WorktreeSetupTracker;
         const threads = yield* ThreadManagement.ThreadManagementService;
-        const { threadId, projection } = yield* launches.launch(
-          launchInput({
+        const { threadId, projection } = yield* launches.launch({
+          ...launchInput({
             command: "command:launch:stop-setup",
             thread: "thread:stop-setup",
             message: "Start",
-            workspace: { type: "worktree", baseRef: "main" },
+            workspace: {
+              type: "worktree",
+              baseRef: "main",
+              ...(delegated ? { branch: "feature" } : {}),
+            },
           }),
-        );
+          ...(delegated
+            ? {
+                linkOrigin: {
+                  sessionId: "mcp-session:peer",
+                  label: "Peer",
+                  access: "full-access" as const,
+                },
+                delegatedFrom: {
+                  environmentId: EnvironmentId.make("peer"),
+                  threadId: ThreadId.make("parent"),
+                  title: "Parent",
+                },
+              }
+            : {}),
+        });
         yield* Deferred.await(scriptStarted);
+        const fs = yield* FileSystem.FileSystem;
+        const before = (yield* threads.getThreadProjection(threadId)).thread;
+        assert(before.worktreePath !== null);
+        const artifact = (yield* Path.Path).join(before.worktreePath, "partial.txt");
+        if (delegated) yield* fs.writeFileString(artifact, "work in progress");
         if (!holdsAgent) {
           assert.equal((yield* preparationSettled(threadId)).runs[0]?.status, "starting");
         }
@@ -745,6 +780,11 @@ it.live.each([
           },
           expected,
         );
+        if (delegated) {
+          assert.equal(thread.worktreePath, before.worktreePath);
+          assert.equal(thread.branch, before.branch);
+          assert.equal(yield* fs.readFileString(artifact), "work in progress");
+        }
       }).pipe(Effect.provide(fixture.layer));
     }),
   ),
@@ -1179,6 +1219,17 @@ it.live("fixes a default-branch base on the remote's default branch commit at la
         );
         const prepared = yield* preparationSettled(launched.threadId);
         assert.equal(prepared.runs[0]?.status, "starting");
+        const threads = yield* ThreadManagement.ThreadManagementService;
+        const created = yield* threads.streamStoredEventsFrom({ threadId: launched.threadId }).pipe(
+          Stream.filter(({ event }) => event.type === "run.created"),
+          Stream.runHead,
+          Effect.map(Option.getOrThrow),
+        );
+        assert(created.event.type === "run.created");
+        assert.deepInclude(created.event.payload.workspacePreparation, {
+          pinned: true,
+          baseRef: defaultHead,
+        });
         const worktreePath = prepared.thread.worktreePath;
         assert.isNotNull(worktreePath);
         assert.equal(

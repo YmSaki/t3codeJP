@@ -194,7 +194,8 @@ function worktreeCheckHint(
     | TaskFolderError,
   strategy: { readonly startFromOrigin?: boolean | undefined },
 ) {
-  if (error._tag === "ThreadLaunchDefaultBaseError") return "Pass a `baseRef` that exists there.";
+  if (error._tag === "ThreadLaunchDefaultBaseError")
+    return "Pass an explicit branch or commit that exists there.";
   if (error._tag === "TaskFolderError")
     return "Pass `repositories` paths from the project's tracked Git folders.";
   if (error._tag === "ThreadLaunchRepositoryUnusableError")
@@ -474,6 +475,14 @@ const launchesThread = McpToolAccess.startsThreads(
                 }),
               ),
             );
+      const launches = yield* ThreadLaunch.ThreadLaunchService;
+      const rejectWorktree =
+        (worktree: { readonly startFromOrigin?: boolean | undefined }) =>
+        (error: Parameters<typeof worktreeCheckHint>[0]) =>
+          new OrchestratorMcpFailure({
+            code: "invalid_request",
+            message: `${error.message} No thread was created. ${worktreeCheckHint(error, worktree)}`,
+          });
       let workspaceStrategy: OrchestrationV2ThreadLaunchWorkspaceStrategy | undefined;
       if (project !== undefined && input.workspaceStrategy?.type === "existing_worktree") {
         workspaceStrategy = {
@@ -489,35 +498,19 @@ const launchesThread = McpToolAccess.startsThreads(
             ...input.workspaceStrategy,
             baseRef: input.workspaceStrategy.baseRef,
           };
-        } else if (replaying) {
+        } else {
+          const requested = input.workspaceStrategy;
+          // An accepted run replays its stored workspace preparation without fetching again.
+          const baseRef = replaying
+            ? "HEAD"
+            : (yield* launches
+                .pinDefaultWorktreeBase({ projectId, repositories: requested.repositories })
+                .pipe(Effect.mapError(rejectWorktree(requested)))).commitSha;
           workspaceStrategy = {
-            ...input.workspaceStrategy,
-            baseRef: GitRefName.make("HEAD"),
-          };
-        } else if (project !== undefined) {
-          const git = yield* GitVcsDriver.GitVcsDriver;
-          const remoteDefault = yield* git.resolvePrimaryRemoteName(project.workspaceRoot).pipe(
-            Effect.flatMap((remoteName) =>
-              git
-                .resolveDefaultBranchName(project.workspaceRoot, remoteName)
-                .pipe(
-                  Effect.map((branch) =>
-                    branch === null ? null : GitRefName.make(`${remoteName}/${branch}`),
-                  ),
-                ),
-            ),
-            Effect.orElseSucceed(() => null),
-          );
-          let baseRef: typeof GitRefName.Type;
-          if (remoteDefault !== null) {
-            baseRef = remoteDefault;
-          } else {
-            const fallback = yield* defaultWorktreeStrategy(project.workspaceRoot);
-            baseRef = fallback?.type === "worktree" ? fallback.baseRef : GitRefName.make("HEAD");
-          }
-          workspaceStrategy = {
-            ...input.workspaceStrategy,
-            baseRef,
+            ...requested,
+            baseRef: GitRefName.make(baseRef),
+            startFromOrigin: false,
+            pinned: true,
           };
         }
       } else {
@@ -624,18 +617,9 @@ const launchesThread = McpToolAccess.startsThreads(
           : requestedStrategy;
       // Reject unresolved base refs and blocked branch names before accepting a launch; worktree provisioning happens later.
       if (!replaying && strategy?.type === "worktree")
-        yield* ThreadLaunch.ThreadLaunchService.pipe(
-          Effect.flatMap((launches) =>
-            launches.checkWorktreeBase({ projectId, workspaceStrategy: strategy }),
-          ),
-          Effect.mapError(
-            (error) =>
-              new OrchestratorMcpFailure({
-                code: "invalid_request",
-                message: `${error.message} No thread was created. ${worktreeCheckHint(error, strategy)}`,
-              }),
-          ),
-        );
+        yield* launches
+          .checkWorktreeBase({ projectId, workspaceStrategy: strategy })
+          .pipe(Effect.mapError(rejectWorktree(strategy)));
       // A caller outside a thread has nothing to inherit, so it starts with the
       // project's effective defaults, as the composer does. Its mode stays
       // within the ceiling it was approved with.
