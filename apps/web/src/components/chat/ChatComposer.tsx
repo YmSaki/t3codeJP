@@ -5328,8 +5328,12 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                       contextRecords={composerContextRecords}
                       theme={resolvedTheme}
                     />
-                  ) : showProviderUnavailable ? (
-                    gt`Enable a provider in Settings`
+                  ) : providerUnavailableReason !== null ? (
+                    canPickReplacement ? (
+                      providerUnavailableReason
+                    ) : (
+                      gt`Enable a provider in Settings`
+                    )
                   ) : prompt.length === 0 && offeredPromptSuggestion !== null ? (
                     <span dir="auto" className="block truncate text-start">
                       {offeredPromptSuggestion}
