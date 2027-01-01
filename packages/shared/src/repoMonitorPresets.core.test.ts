@@ -33,10 +33,17 @@ describe("repoMonitorPresets", () => {
     ]);
     expect(getRepoMonitorPreset("non_existent")).toBeUndefined();
 
-    // The translatable copy has to stay the English the server sends.
+    // Keep the server's stored rule description compatible with older clients.
     for (const preset of presets) {
       expect(repoMonitorPresetName(preset)).toBe(preset.name);
-      expect(repoMonitorPresetDescription(preset)).toBe(preset.description);
+      if (preset.id === "pr_review_comment_autofix") {
+        expect(preset.description).toContain("the project folder");
+        expect(repoMonitorPresetDescription(preset)).toBe(
+          preset.description.replace("the project folder", "the workspace folder"),
+        );
+      } else {
+        expect(repoMonitorPresetDescription(preset)).toBe(preset.description);
+      }
     }
     const unknown = { id: "from_a_newer_server", name: "Newer", description: "Newer preset" };
     expect(repoMonitorPresetName(unknown)).toBe("Newer");
