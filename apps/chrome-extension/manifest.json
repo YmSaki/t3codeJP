@@ -1,0 +1,11 @@
+{
+  "manifest_version": 3,
+  "name": "__MSG_extensionName__",
+  "description": "__MSG_extensionDescription__",
+  "minimum_chrome_version": "125",
+  "default_locale": "en",
+  "background": { "service_worker": "background.js", "type": "module" },
+  "action": { "default_popup": "popup.html", "default_title": "T3 Code" },
+  "permissions": ["storage", "alarms"],
+  "host_permissions": ["*://localhost/*", "*://127.0.0.1/*"]
+}

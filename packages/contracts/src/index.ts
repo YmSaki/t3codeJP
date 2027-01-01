@@ -64,6 +64,8 @@ export * from "./review.ts";
 export * from "./mcpApps.ts";
 export * from "./browserImport.ts";
 export * from "./browserProfile.ts";
+export * from "./chromeExtension.ts";
+export * from "./chromeExtensionProtocol.ts";
 export * from "./device.ts";
 export * from "./managedMcp.ts";
 export * from "./preview.ts";

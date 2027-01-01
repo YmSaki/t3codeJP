@@ -3,6 +3,7 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   deriveAuthClientMetadata,
   isDirectRouteRequest,
+  isDirectLoopbackPeer,
   isTailscalePeerRequest,
   resolveSessionCookieName,
 } from "./utils.ts";
@@ -34,7 +35,7 @@ describe("deriveAuthClientMetadata", () => {
 
 describe("isDirectRouteRequest", () => {
   it.each([
-    { route: "this machine", peer: "127.0.0.1", headers: {}, direct: true },
+    { route: "this machine", peer: "127.0.0.1", headers: {}, direct: true, loopback: true },
     {
       route: "a tailnet peer",
       peer: "100.101.102.103",
@@ -95,12 +96,16 @@ describe("isDirectRouteRequest", () => {
       direct: false,
     },
     { route: "a public peer", peer: "203.0.113.7", headers: {}, direct: false },
-  ])("$route is direct: $direct", ({ peer, headers, direct, tailscalePeer = false }) => {
-    const request = { headers, source: { remoteAddress: peer } } as never;
-    expect(isDirectRouteRequest(request)).toBe(direct);
-    // Only a peer the server sees on Tailscale itself vouches for a name the client dialed.
-    expect(isTailscalePeerRequest(request)).toBe(tailscalePeer);
-  });
+  ])(
+    "$route is direct: $direct",
+    ({ peer, headers, direct, loopback = false, tailscalePeer = false }) => {
+      const request = { headers, source: { remoteAddress: peer } } as never;
+      expect(isDirectLoopbackPeer(request)).toBe(loopback);
+      expect(isDirectRouteRequest(request)).toBe(direct);
+      // Only a peer the server sees on Tailscale itself vouches for a name the client dialed.
+      expect(isTailscalePeerRequest(request)).toBe(tailscalePeer);
+    },
+  );
 });
 
 describe("session cookie isolation", () => {

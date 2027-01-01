@@ -1,0 +1,83 @@
+{
+  "extensionName": {
+    "message": "T3 Code"
+  },
+  "extensionDescription": {
+    "message": "Sprawdź połączenie z T3 Code."
+  },
+  "statusUnpaired": {
+    "message": "Brak połączenia. Otwórz Ustawienia → Przeglądarka → Google Chrome w T3 Code i wklej tutaj kod połączenia."
+  },
+  "statusConnecting": {
+    "message": "Łączenie z $first$…",
+    "placeholders": {
+      "first": {
+        "content": "$1"
+      }
+    }
+  },
+  "statusConnected": {
+    "message": "Połączono z $first$. Sterowanie przeglądarką jest wyłączone.",
+    "placeholders": {
+      "first": {
+        "content": "$1"
+      }
+    }
+  },
+  "statusDisconnected": {
+    "message": "Brak połączenia z $first$. Ponowna próba za $second$ s.",
+    "placeholders": {
+      "first": {
+        "content": "$1"
+      },
+      "second": {
+        "content": "$2"
+      }
+    }
+  },
+  "statusUnauthorized": {
+    "message": "$first$ nie akceptuje już tej przeglądarki. Wklej nowy kod połączenia.",
+    "placeholders": {
+      "first": {
+        "content": "$1"
+      }
+    }
+  },
+  "statusIncompatible": {
+    "message": "Rozszerzenie jest niezgodne z $first$. Zaktualizuj T3 Code i rozszerzenie.",
+    "placeholders": {
+      "first": {
+        "content": "$1"
+      }
+    }
+  },
+  "statusReplaced": {
+    "message": "Inna przeglądarka połączyła się z $first$. Połącz ponownie, aby użyć tej przeglądarki.",
+    "placeholders": {
+      "first": {
+        "content": "$1"
+      }
+    }
+  },
+  "codePlaceholder": {
+    "message": "Kod połączenia"
+  },
+  "connect": {
+    "message": "Połącz"
+  },
+  "reconnect": {
+    "message": "Połącz ponownie"
+  },
+  "forget": {
+    "message": "Rozłącz"
+  },
+  "errorInvalidCode": {
+    "message": "To nie jest kod połączenia T3 Code."
+  },
+  "errorRejected": {
+    "message": "Kod został odrzucony. Utwórz nowy kod."
+  },
+  "errorUnreachable": {
+    "message": "Nie udało się połączyć z serwerem T3 Code."
+  }
+}

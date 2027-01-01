@@ -523,6 +523,13 @@ const pairingCredentialFields = {
 
 export const AuthCreatePairingCredentialInput = Schema.Union([
   Schema.Struct({
+    purpose: Schema.Literal("chrome-extension"),
+    scopes: Schema.Tuple([Schema.Literal(AuthPreviewOperateScope)]),
+    label: pairingCredentialFields.label,
+    access: Schema.optionalKey(Schema.Undefined),
+    bindToSessionKey: Schema.optionalKey(Schema.Undefined),
+  }),
+  Schema.Struct({
     ...pairingCredentialFields,
     access: Schema.optionalKey(AuthMcpClientAccess),
     purpose: Schema.optionalKey(Schema.Undefined),

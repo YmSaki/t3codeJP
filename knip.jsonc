@@ -132,6 +132,10 @@
       // The blume CLI loads its config and component overrides by file name.
       "entry": ["blume.config.ts!", "components.ts!"],
     },
+    "apps/chrome-extension": {
+      // The manifest and popup.html load these by path.
+      "entry": ["src/background.ts!", "src/popup.ts!"],
+    },
     "apps/marketing": {
       // `astro check` runs from the typecheck task in vite.config.ts, which knip does not read.
       // The build task in vite.config.ts depends on @t3tools/docs#build and copies its output.

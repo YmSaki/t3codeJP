@@ -356,6 +356,7 @@ export const make = Effect.gen(function* () {
       projectRecentDelegatedThreads: true,
       wrappedHistory: true,
       htmlPreviewTheme: true,
+      chromeExtensionPairing: true,
       wsAckWindow: MAX_SOCKET_ACK_WINDOW,
     },
   };

@@ -20,6 +20,7 @@ import {
  * These subjects are reserved for one kind and level of MCP authorization.
  * Keep peer-link subjects under the same prefix so older servers refuse them too.
  */
+export const CHROME_EXTENSION_SUBJECT = "chrome-extension";
 export const MCP_APPROVAL_SUBJECT_PREFIX = "mcp-approval:";
 export const PEER_LINK_PAIRING_SUBJECT_PREFIX = `${MCP_APPROVAL_SUBJECT_PREFIX}peer-link:`;
 
@@ -271,7 +272,7 @@ export const make = Effect.gen(function* () {
           AND consumed_at IS NULL
           AND expires_at > ${now}
           AND (
-            subject NOT LIKE ${`${MCP_APPROVAL_SUBJECT_PREFIX}%`}
+            (subject NOT LIKE ${`${MCP_APPROVAL_SUBJECT_PREFIX}%`} AND subject <> ${CHROME_EXTENSION_SUBJECT})
             OR subject = ${allowedSubject ?? null}
           )
           AND (
