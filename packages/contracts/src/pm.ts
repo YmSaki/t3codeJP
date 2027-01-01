@@ -7,6 +7,7 @@ import {
   NodeId,
   NonNegativeInt,
   PositiveInt,
+  RunId,
   ProjectId,
   ThreadId,
   TrimmedNonEmptyString,
@@ -250,8 +251,10 @@ export type PmWorkStage = typeof PmWorkStage.Type;
 
 const planText = TrimmedNonEmptyString.check(Schema.isMaxLength(4096));
 const planKey = TrimmedNonEmptyString.check(Schema.isMaxLength(128));
+export const PlannedMinutes = PositiveInt.check(Schema.isLessThanOrEqualTo(Math.floor(Number.MAX_SAFE_INTEGER / 60_000)));
 const workPackageFields = {
   key: planKey.check(Schema.isPattern(/^[^,]+$/u)),
+  plannedMinutes: Schema.optionalKey(Schema.NullOr(PlannedMinutes)),
   title: planText,
   path: Schema.Array(planKey.check(Schema.isPattern(/^[^/]+$/u))).check(Schema.isMaxLength(16)),
   requirement: planText,
@@ -303,3 +306,48 @@ export type PmWorkPlan = typeof PmWorkPlan.Type;
 export class PmWorkPlanError extends Schema.TaggedError<PmWorkPlanError>()("PmWorkPlanError", {
   reason: Schema.Literals(["unavailable", "conflict", "invalid", "dependency", "storage"]),
 }) {}
+
+export const PmWorklogTarget = Schema.Struct({
+  pmThreadId: ThreadId,
+  planId: planKey,
+  revision: PositiveInt,
+  wpId: planKey,
+});
+export type PmWorklogTarget = typeof PmWorklogTarget.Type;
+
+const PmWorklogChoice = Schema.Struct({
+  ...PmWorklogTarget.fields,
+  planTitle: planText,
+  key: planKey,
+  title: planText,
+});
+export const PmReadWorklog = Schema.Struct({
+  environmentId: EnvironmentId,
+  runIds: Schema.Array(RunId).check(Schema.isMinLength(1)),
+  includeChoices: Schema.Boolean,
+});
+export type PmReadWorklog = typeof PmReadWorklog.Type;
+export const PmLinkWorklog = Schema.Struct({
+  environmentId: EnvironmentId,
+  runId: RunId,
+  expectedVersion: NonNegativeInt,
+  target: PmWorklogTarget,
+  unlink: Schema.Boolean,
+});
+export type PmLinkWorklog = typeof PmLinkWorklog.Type;
+
+export const PmWorklogSnapshot = Schema.Struct({
+  choices: Schema.Array(PmWorklogChoice),
+  runs: Schema.Array(Schema.Struct({
+    runId: RunId,
+    version: NonNegativeInt,
+    wp: Schema.NullOr(Schema.Struct({
+      ...PmWorklogChoice.fields,
+      plannedMinutes: Schema.NullOr(PlannedMinutes),
+      actualMs: NonNegativeInt,
+      differenceMs: Schema.NullOr(Schema.Int),
+      running: Schema.Boolean,
+    })),
+  })),
+});
+export type PmWorklogSnapshot = typeof PmWorklogSnapshot.Type;

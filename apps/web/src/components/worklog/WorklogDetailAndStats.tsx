@@ -11,6 +11,7 @@ import { partitionWorklogThreadLinks } from "@t3tools/client-runtime/worklog-thr
 import { toServerClock } from "@t3tools/client-runtime/clock";
 import { formatWorklogDurationLabel } from "@t3tools/shared/icalGenerator.core";
 import {
+  getWorklogBlockEntries,
   type MergedWorklogCoreBlock,
   type WorklogCoreEntry,
   type WorklogCoreEntryStatus,
@@ -71,6 +72,7 @@ import {
   resolveThreadListStatus,
   type ThreadListStatus,
 } from "@t3tools/client-runtime/state/thread-status";
+import { WorklogEstimates } from "./WorklogEstimates";
 import { worklogRoleMessages, worklogStatusMessages } from "./worklogCopy";
 import { resolveWorklogLiveRunStartedAtMs } from "./worklogDetail.core";
 import { generateWorklogDownload } from "./worklogDownload.core";
@@ -143,6 +145,7 @@ const THREAD_STATE_BADGE_VARIANT = {
 
 export interface WorklogBlockDetailProps {
   readonly ref?: Ref<HTMLElement>;
+  readonly direct: boolean;
   readonly slice: WorklogDaySlice | null;
   readonly block: MergedWorklogCoreBlock | null;
   readonly entries: ReadonlyArray<WorklogCoreEntry>;
@@ -297,6 +300,15 @@ export function WorklogBlockDetail({ ref, ...props }: WorklogBlockDetailProps) {
             </div>
           </div>
         </div>
+
+        {props.block ? (
+          <WorklogEstimates
+            environmentId={EnvironmentId.make(environmentId)}
+            direct={props.direct}
+            entries={getWorklogBlockEntries(props.entries,props.block)}
+            timeZone={props.timeZone}
+          />
+        ) : null}
 
         {target.model ? (
           <div className="flex items-center justify-between text-sm">

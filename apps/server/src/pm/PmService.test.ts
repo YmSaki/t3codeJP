@@ -37,6 +37,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 
 import type { DirectAppOwnedTaskSummary } from "../orchestration-v2/ProjectionStore.ts";
 import migrate207 from "../persistence/Migrations/207_PmWorkPlans.ts";
+import { runMigrations } from "../persistence/Migrations.ts";
 import migrate107 from "../persistence/Migrations/107_PmOrchestration.ts";
 import migrate112 from "../persistence/Migrations/112_PmDispatchIdempotency.ts";
 import * as PmService from "./PmService.ts";
@@ -1093,4 +1094,69 @@ it.effect("keeps PM plan revisions atomic across retries, stale edits and change
     yield* sql`UPDATE orchestration_v2_projection_threads SET deleted_at='deleted'`;
     expect((yield* Effect.flip(pm.getWorkPlan(lookup))).reason).toBe("unavailable");
   }).pipe(Effect.provide(makeTestLayer())),
+);
+
+it.effect("links local runs to the current work package and preserves comparisons across revisions and retries", () =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const pm = yield* PmService.PmService;
+    yield* runMigrations({toMigrationInclusive:207});
+    yield* sql`
+      INSERT INTO orchestration_v2_projection_threads (
+        thread_id, project_id, title, default_provider, runtime_mode, interaction_mode,
+        created_at, updated_at, payload_json
+      ) VALUES (
+        ${pmThreadId}, 'project', 'PM', 'codex', 'agent', 'interactive',
+        '2027-01-01T00:00:00Z','2027-01-01T00:00:00Z','{}'
+      )
+    `;
+    yield* pm.setThreadRole({threadId:pmThreadId,role:"pm"});
+    const entry = {wpId:null, key:"WP1", title:"Ship", path:[], requirement:"Release", specification:"Sign", dependencies:[],issues:[],stage:"implementing", waiting:null,withdrawn:false} as const;
+    const input = {pmThreadId,planId:null,expectedRevision:0,title:"Delivery",commandId:CommandId.make("create"),packages:[entry]};
+    const plan = yield* pm.saveWorkPlan(input);
+    for (const [id,start,end] of [["a","00:00","00:20"],["b","00:10","00:30"]] as const) {
+      yield* sql`
+        INSERT INTO agent_worklog_entries
+          (id,source,source_key,environment_id,provider,agent_key,run_id,thread_title,thread_role,status,started_at,ended_at,created_at,updated_at)
+        VALUES (${id},'t3_run',${"t3_run:"+id},'legacy','codex','agent',${id},'Ship','worker','completed',
+          ${"2027-01-02T"+start+":00Z"},${"2027-01-02T"+end+":00Z"},'2027-01-02T00:00:00Z','2027-01-02T00:30:00Z')
+      `;
+    }
+    yield* runMigrations();
+    yield* runMigrations();
+    const runId = RunId.make("a");
+    const read = {environmentId:envLocal,runIds:[runId],includeChoices:true};
+    const initial = yield* pm.readWorklog(read);
+    expect(initial.runs[0]?.wp).toBeNull();
+    const target = initial.choices[0]!;
+    const link = {environmentId:envLocal,runId,target,expectedVersion:0,unlink:false};
+    yield* Effect.flip(pm.linkWorklog({...link,environmentId:EnvironmentId.make("peer")}));
+    yield* Effect.flip(pm.linkWorklog({...link,runId:RunId.make("unknown")}));
+    yield* pm.linkWorklog(link);
+    yield* pm.linkWorklog(link);
+    expect((yield* pm.readWorklog(read)).runs[0]?.wp?.plannedMinutes).toBeNull();
+    const revise = (expectedRevision:number, minutes?:number|null) => pm.saveWorkPlan({
+      ...input, planId:plan.planId, expectedRevision, commandId:CommandId.make("edit-"+expectedRevision),
+      packages:[{...entry,wpId:target.wpId,...(minutes===undefined ? {} : {plannedMinutes:minutes})}],
+    });
+    yield* revise(1,45);
+    yield* revise(2);
+    const second = {...link,runId:RunId.make("b")};
+    yield* Effect.flip(pm.linkWorklog(second));
+    yield* pm.linkWorklog({...second,target:{...target,revision:3}});
+    const result = yield* pm.readWorklog({...read,includeChoices:false});
+    expect(result.choices).toEqual([]);
+    expect(result.runs[0]?.wp).toMatchObject({plannedMinutes:45,actualMs:1_800_000,differenceMs:-900_000});
+    yield* revise(3,null);
+    expect((yield* pm.readWorklog(read)).runs[0]?.wp?.plannedMinutes).toBeNull();
+    const latest = {...link,target:{...target,revision:4}};
+    const unlink = {...latest,expectedVersion:1,unlink:true};
+    yield* pm.linkWorklog(unlink);
+    yield* pm.linkWorklog(unlink);
+    yield* Effect.flip(pm.linkWorklog(latest));
+    expect((yield* pm.readWorklog(read)).runs[0]).toEqual({runId,version:2,wp:null});
+    yield* pm.setThreadRole({threadId:pmThreadId,role:"standard"});
+    expect((yield* pm.readWorklog(read)).choices).toEqual([]);
+    yield* Effect.flip(pm.linkWorklog({...latest,expectedVersion:2}));
+  }).pipe(Effect.provide(makeTestLayer({localEnvironmentId:envLocal}))),
 );

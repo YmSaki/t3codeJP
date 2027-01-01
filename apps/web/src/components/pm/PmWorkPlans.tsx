@@ -2,7 +2,8 @@ import { useAtomValue } from "@effect/atom-react";
 import { selectPmWorkPlan } from "@t3tools/client-runtime/state/pmBoard";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import { CommandId, type EnvironmentId, type ThreadId } from "@t3tools/contracts/baseSchemas";
-import { PmSaveWorkPlanInput, PmWorkPlanError, type PmWorkPlan, type PmWorkStage } from "@t3tools/contracts/pm";
+import { useServerConfigs } from "~/state/entities";
+import { PlannedMinutes, PmSaveWorkPlanInput, PmWorkPlanError, type PmWorkPlan, type PmWorkStage } from "@t3tools/contracts/pm";
 import * as Schema from "effect/Schema";
 import { msg, useGT, useMessages } from "gt-react";
 import { useRef,useState } from "react";
@@ -29,6 +30,7 @@ type Target = {environmentId: EnvironmentId;pmThreadId: ThreadId};
 export function PmWorkPlans({environmentId,pmThreadId}:Target){
   const gt=useGT();
   const m=useMessages();
+  const estimates=useServerConfigs().get(environmentId)?.environment.capabilities.pmWorklog === true;
   const [selection,select]=useState<{planId:string;revision?:number}|null>(null);
   const [editing,edit]=useState<PmWorkPlan|null|undefined>(undefined);
   const canSave=useAtomValue(pmBoardEnvironment.saveWorkPlan.permissionAtom(environmentId));
@@ -43,7 +45,7 @@ export function PmWorkPlans({environmentId,pmThreadId}:Target){
       {canSave && editing===undefined ? <Button size="xs" variant="outline" onClick={()=>edit(null)}>{gt`New plan`}</Button>:null}
     </div>
     <p className="text-muted-foreground">{gt`Progress is recorded manually. Saving does not start work.`}</p>
-    {editing!==undefined && canSave ? <PlanEditor environmentId={environmentId} pmThreadId={pmThreadId} plan={editing}
+    {editing!==undefined && canSave ? <PlanEditor estimates={estimates} environmentId={environmentId} pmThreadId={pmThreadId} plan={editing}
       onConflict={plans.refresh} close={(saved)=>{edit(undefined);if(saved)select({planId:saved.planId});}}/> :
     plans.error || detail.error ? <p role="alert">{gt`Could not load work plans.`} <Button size="xs" variant="outline" onClick={()=>{plans.refresh();detail.refresh();}}>{gt`Retry`}</Button></p> :
     <>
@@ -69,6 +71,7 @@ export function PmWorkPlans({environmentId,pmThreadId}:Target){
           </summary>
           <div className="mt-2 grid gap-1 whitespace-pre-wrap">
             <p>{gt`Requirement`} · {wp.requirement}</p>
+            {estimates ? <p>{gt`Planned minutes`} · {wp.plannedMinutes ?? gt`Not estimated`}</p> : null}
             <p>{gt`Specification`} · {wp.specification}</p>
             {wp.dependencies.length ? <p>{gt`Depends on`} · {wp.dependencies.join(", ")}</p>:null}
           </div>
@@ -78,7 +81,7 @@ export function PmWorkPlans({environmentId,pmThreadId}:Target){
   </section>
 }
 
-function PlanEditor({environmentId,pmThreadId,plan,close,onConflict}:Target & {onConflict:()=>void;plan:PmWorkPlan|null;close:(saved?:PmWorkPlan)=>void}){
+function PlanEditor({estimates,environmentId,pmThreadId,plan,close,onConflict}:Target & {estimates:boolean;onConflict:()=>void;plan:PmWorkPlan|null;close:(saved?:PmWorkPlan)=>void}){
   const gt=useGT();
   const m=useMessages();
   const save=useAtomCommand(pmBoardEnvironment.saveWorkPlan,{reportFailure:false});
@@ -92,11 +95,17 @@ function PlanEditor({environmentId,pmThreadId,plan,close,onConflict}:Target & {o
     const fields=new FormData(form);
     const value=(name:string)=>String(fields.get(name)??"").trim();
     const list=(name:string,separator=",")=>value(name).split(separator).map(item=>item.trim()).filter(Boolean);
+    const minutes=(i:number)=>value("minutes"+i)==="" ? null : Number(value("minutes"+i));
+    if(estimates && rows.some(i=>!Schema.is(Schema.NullOr(PlannedMinutes))(minutes(i)))){
+      setError(gt`Enter a positive whole number of minutes or leave blank.`);
+      return;
+    }
     const draft={pmThreadId,planId:plan?.planId??null,expectedRevision:plan?.revision??0,title:value("title"),
       packages:rows.map(i=>({
         wpId:plan?.packages[i]?.wpId??null,key:value("key"+i),title:value("title"+i),
         path:list("path"+i,"/"),requirement:value("requirement"+i),specification:value("specification"+i),
         dependencies:list("dependencies"+i),issues:list("issues"+i),stage:value("stage"+i),
+        ...(estimates?{plannedMinutes:minutes(i)}:{}),
         waiting:value("waiting"+i)||null,withdrawn:fields.has("withdrawn"+i),
       }))};
     const body=JSON.stringify(draft);
@@ -124,6 +133,7 @@ function PlanEditor({environmentId,pmThreadId,plan,close,onConflict}:Target & {o
         return <fieldset key={i} className="grid min-w-0 gap-2 rounded-md border border-border p-2">
           <label>{gt`Package key`}<Input required name={"key"+i} pattern="[^,]+" maxLength={128} readOnly={!!wp} defaultValue={wp?.key}/></label>
           <label>{gt`Title`}<Input required name={"title"+i} defaultValue={wp?.title}/></label>
+          {estimates ? <label>{gt`Planned minutes`}<Input type="number" min={1} step={1} name={"minutes"+i} placeholder={gt`Not estimated`} defaultValue={wp?.plannedMinutes??""}/></label> : null}
           <label>{gt`Group path`}<Input placeholder="A / B" name={"path"+i} defaultValue={wp?.path.join(" / ")}/></label>
           <label>{gt`Requirement`}<Input required name={"requirement"+i} defaultValue={wp?.requirement}/></label>
           <label>{gt`Specification`}<Input required name={"specification"+i} defaultValue={wp?.specification}/></label>

@@ -626,6 +626,19 @@ copy. The Worklog page lists each machine it sees only through a link and when
 that machine last synced (in the filter menu on web and desktop). A machine on
 an older version that cannot share its worklog is marked as needing an update.
 
+### Compare a work package with its estimate
+
+Connect directly to the machine that owns the plan and the runs. On web or
+desktop, enter a whole number of minutes in the PM plan and save it. Clear the
+field to remove the estimate. In Worklog, open a block and choose **Link run**
+for each T3 run that belongs to the work package. To correct a link, unlink
+the run first.
+
+Worklog on web, desktop and mobile compares the current estimate with all
+linked runs, including attempts that failed or were cancelled. Overlapping
+minutes count once, even across threads. Changing the calendar range does
+not change this total. A linked machine's cached copy cannot show estimates.
+
 ### Read a linked machine's threads
 
 You can read a thread on a linked machine without connecting this app to it. Open

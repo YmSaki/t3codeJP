@@ -141,6 +141,7 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.repoMonitorUpsertRule]: AuthOrchestrationOperateScope,
   [WS_METHODS.repoMonitorDeleteRule]: AuthOrchestrationOperateScope,
   [WS_METHODS.agentSessionsImportSelected]: AuthOrchestrationOperateScope,
+  [WS_METHODS.pmLinkWorklog]: AuthOrchestrationOperateScope,
   [WS_METHODS.worklogBackfill]: AuthOrchestrationOperateScope,
   [WS_METHODS.worklogCreateIcalFeed]: AuthOrchestrationOperateScope,
   [WS_METHODS.worklogRotateIcalFeedToken]: AuthOrchestrationOperateScope,

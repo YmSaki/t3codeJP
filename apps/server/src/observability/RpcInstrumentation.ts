@@ -349,6 +349,8 @@ const RPC_AGGREGATES = {
   [WS_METHODS.repoMonitorListPresets]: "repoMonitor",
   [WS_METHODS.agentSessionsScanAll]: "project",
   [WS_METHODS.agentSessionsImportSelected]: "project",
+  [WS_METHODS.pmReadWorklog]: "pm",
+  [WS_METHODS.pmLinkWorklog]: "pm",
   [WS_METHODS.worklogQuery]: "worklog",
   [WS_METHODS.worklogGetStats]: "worklog",
   [WS_METHODS.worklogBackfill]: "worklog",

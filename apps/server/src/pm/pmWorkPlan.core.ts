@@ -18,7 +18,12 @@ export function reviseWorkPlan(
   const counts = new Map<PmWorkStage, number>();
   let total = 0;
   if (byKey.size !== input.packages.length) return new PmWorkPlanError({reason:"invalid"});
-  const packages = input.packages.map((wp, i) => ({ ...wp, wpId: wp.wpId ?? ids.wpIds[i]! }));
+  const packages = input.packages.map((wp, i) => ({
+    ...wp, wpId: wp.wpId ?? ids.wpIds[i]!,
+    // Older editors omit the field. Only an explicit null clears an estimate.
+    plannedMinutes: wp.plannedMinutes === undefined && wp.wpId !== null
+      ? prior.get(wp.wpId)?.plannedMinutes ?? null : wp.plannedMinutes ?? null,
+  }));
   for (const wp of input.packages) {
     if (wp.wpId !== null) {
       const old = prior.get(wp.wpId);

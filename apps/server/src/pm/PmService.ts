@@ -11,10 +11,10 @@ import {
 import {
   type PmSaveWorkPlanInput,
   type PmWorkPlan,
-  type PmWorkPlanError,
   type PmBoardDelegatedTask,
   type PmBoardSnapshot,
   type PmBoardWorkerSummary,
+  PmWorkPlanError,
   type PmDispatchAccepted,
   type PmDispatchBatchInput,
   type PmDispatchBatchResult,
@@ -203,6 +203,8 @@ export class PmService extends Context.Service<
       pmThreadId: ThreadId,
       options?: { readonly includeDelegatedTasks?: boolean | undefined },
     ) => Effect.Effect<PmBoardSnapshotWithQuestions, PmServiceError>;
+    readonly readWorklog: PmStore.PmStore["Service"]["readWorklog"];
+    readonly linkWorklog: PmStore.PmStore["Service"]["linkWorklog"];
     readonly buildTurnContextPrefix: (input: {
       readonly threadId: ThreadId;
       readonly supportsSystemContext: boolean;
@@ -710,6 +712,15 @@ export const make = Effect.fn("PmService.make")(function* (serviceOptions?: PmSe
     },DateTime.formatIso(yield* DateTime.now));
   });
 
+  const readWorklog: PmService["Service"]["readWorklog"] = Effect.fn("PmService.readWorklog")(function* (input) {
+    if (input.environmentId !== serviceOptions?.localEnvironmentId) return yield* new PmWorkPlanError({reason:"unavailable"});
+    return yield* store.readWorklog(input);
+  });
+  const linkWorklog: PmService["Service"]["linkWorklog"] = Effect.fn("PmService.linkWorklog")(function* (input) {
+    if (input.environmentId !== serviceOptions?.localEnvironmentId) return yield* new PmWorkPlanError({reason:"unavailable"});
+    yield* store.linkWorklog(input);
+  });
+
   return PmService.of({
     listWorkPlans: store.listWorkPlans,
     getWorkPlan: store.getWorkPlan,
@@ -720,6 +731,8 @@ export const make = Effect.fn("PmService.make")(function* (serviceOptions?: PmSe
     resolveDelegationIsolation,
     setKillSwitch,
     getBoardSnapshot,
+    readWorklog,
+    linkWorklog,
     buildTurnContextPrefix,
     buildWorkerBrief,
     dispatchBatch,

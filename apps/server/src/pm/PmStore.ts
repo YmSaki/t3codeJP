@@ -11,6 +11,7 @@ import {
   PmWorkerPolicy,
   PmWorkerStatus,
   ThreadRole,
+  type PmReadWorklog, type PmLinkWorklog, type PmWorklogSnapshot, type PmWorkPlanError,
   WorkerContextBrief,
 } from "@t3tools/contracts/pm";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
@@ -23,6 +24,8 @@ import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as SqlSchema from "effect/sql/SqlSchema";
 import * as PmWorkPlanStore from "./PmWorkPlanStore.ts";
+
+import * as PmWorklog from "./PmWorklog.ts";
 
 export const DEFAULT_PM_WORKER_POLICY: PmWorkerPolicy = {
   maxConcurrentWorkers: 4,
@@ -138,6 +141,8 @@ export class PmStore extends Context.Service<
       threadId: ThreadId,
       active: boolean,
     ) => Effect.Effect<PmThreadConfigRecord, PmStoreError>;
+    readonly readWorklog: (input: PmReadWorklog) => Effect.Effect<PmWorklogSnapshot, PmWorkPlanError>;
+    readonly linkWorklog: (input: PmLinkWorklog) => Effect.Effect<void, PmWorkPlanError>;
     readonly getGlobalKillSwitch: Effect.Effect<boolean, PmStoreError>;
     readonly setGlobalKillSwitch: (active: boolean) => Effect.Effect<boolean, PmStoreError>;
     readonly incrementDelegatedTurns: (
@@ -576,6 +581,7 @@ const make = Effect.gen(function* () {
     initializeWorkerConfig,
     setThreadKillSwitch,
     getGlobalKillSwitch: Ref.get(globalKillSwitchRef),
+    ...(yield* PmWorklog.make),
     setGlobalKillSwitch,
     incrementDelegatedTurns,
     getWorkerDispatch,

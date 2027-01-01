@@ -104,6 +104,11 @@ describe("RPC authorization scopes", () => {
     );
   });
 
+  it("allows reading worklog comparisons but reserves linking for operators", () => {
+    expect(requiredScopeForRpcMethod(WS_METHODS.pmReadWorklog)).toBe(AuthOrchestrationReadScope);
+    expect(requiredScopeForRpcMethod(WS_METHODS.pmLinkWorklog)).toBe(AuthOrchestrationOperateScope);
+  });
+
   it("lets thread readers observe and refresh checkout branches", () => {
     for (const method of [WS_METHODS.subscribeVcsBranch, WS_METHODS.vcsRefreshBranch]) {
       expect(requiredScopeForRpcMethod(method)).toBe(AuthOrchestrationReadScope);

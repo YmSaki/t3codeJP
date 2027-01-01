@@ -292,6 +292,7 @@ export const make = Effect.gen(function* () {
       commandOutputStreaming: true,
       threadVisitedTracking: true,
       metaProjectAppearance: true,
+      pmWorklog: true,
       threadPullRequests: true,
       sessionMonitor: true,
       repoMonitorRuleModelSelection: true,

@@ -29,7 +29,7 @@ import { useEnvironmentQuery } from "./query";
 import { environmentSession, sessionHasScope, useEnvironmentScope } from "./session";
 import { useAtomCommand } from "./use-atom-command";
 
-const worklogEnvironment = createWorklogEnvironmentAtoms(connectionAtomRuntime);
+export const worklogEnvironment = createWorklogEnvironmentAtoms(connectionAtomRuntime);
 
 export interface EnvironmentWorklogStatus {
   readonly environmentId: EnvironmentId;

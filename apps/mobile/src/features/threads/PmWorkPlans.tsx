@@ -9,6 +9,8 @@ import { Button } from "../../components/ui/Button";
 import { pmBoardEnvironment } from "../../state/pmBoard";
 import { useEnvironmentQuery } from "../../state/query";
 
+import { useEnvironmentServerConfig } from "../../state/entities";
+
 const stages = {
   unstarted: msg("Not started"),
   preparing: msg("Preparing"),
@@ -23,6 +25,7 @@ const stages = {
 export function PmWorkPlans({environmentId,pmThreadId}:{environmentId:EnvironmentId;pmThreadId:ThreadId}){
   const gt=useGT();
   const m=useMessages();
+  const estimates=useEnvironmentServerConfig(environmentId)?.environment.capabilities.pmWorklog === true;
   const [selection,select]=useState<{planId:string;revision?:number}|null>(null);
   const plans=useEnvironmentQuery(pmBoardEnvironment.workPlans({environmentId,input:{pmThreadId}}));
   const input=selectPmWorkPlan(plans.data,selection);
@@ -49,6 +52,7 @@ export function PmWorkPlans({environmentId,pmThreadId}:{environmentId:Environmen
         <Text className="font-t3-bold text-sm text-foreground">{[...wp.path,wp.key+" "+wp.title].join(" / ")}</Text>
         <Text className="text-sm text-foreground">{[wp.withdrawn?gt`Withdrawn`:m(stages[wp.stage]),wp.issues.join(", "),wp.waiting].filter(Boolean).join(" · ")}</Text>
         <Text className="text-xs text-muted-foreground">{gt`Requirement`} · {wp.requirement}</Text>
+        {estimates ? <Text className="text-xs text-muted-foreground">{gt`Planned minutes`} · {wp.plannedMinutes ?? gt`Not estimated`}</Text> : null}
         <Text className="text-xs text-muted-foreground">{gt`Specification`} · {wp.specification}</Text>
         {wp.dependencies.length?<Text className="text-xs text-muted-foreground">{gt`Depends on`} · {wp.dependencies.join(", ")}</Text>:null}
       </View>)}

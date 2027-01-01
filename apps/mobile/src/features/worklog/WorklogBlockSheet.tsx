@@ -13,6 +13,7 @@ import { Button } from "../../components/ui/Button";
 import { ListSection } from "../../components/ui/ListSection";
 import { ScreenContent } from "../../components/ui/ScreenContent";
 import { SheetHeader } from "../../components/ui/SheetHeader";
+import { WorklogEstimates } from "./WorklogEstimates";
 import { useWorklogDay } from "./useWorklogDay";
 
 const timeFormat = new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" });
@@ -25,7 +26,7 @@ export function WorklogBlockSheet({
   const m = useMessages();
   const navigation = useNavigation();
   const insets = useSafeAreaInsets();
-  const { view } = useWorklogDay(Number(route.params.anchorMs));
+  const { view, peerSync } = useWorklogDay(Number(route.params.anchorMs));
   const block = view.blocks.find((item) => item.id === route.params.blockId) ?? null;
   const provider = block?.provider;
   const providerName = isProviderDriverKind(provider)
@@ -67,6 +68,13 @@ export function WorklogBlockSheet({
                   value={`${block.stats.inputTokens + block.stats.outputTokens}`}
                 />
               </View>
+              {block.queriedEnvironmentId && peerSync ? (
+                <WorklogEstimates
+                  entries={entries}
+                  environmentId={EnvironmentId.make(block.queriedEnvironmentId)}
+                  cached={peerSync.some(status=>status.environmentId === block.queriedEnvironmentId)}
+                />
+              ) : null}
               {block.summary ? (
                 <Text className="text-sm leading-normal text-foreground" selectable>
                   {block.summary}
