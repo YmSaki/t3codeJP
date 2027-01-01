@@ -109,6 +109,7 @@ export interface StoredPeerSyncState {
 
 export interface ApplyPeerChangesInput {
   readonly environmentId: EnvironmentId;
+  readonly hasMore?: boolean;
   readonly label: string | null;
   readonly entries: ReadonlyArray<AgentWorklogEntry>;
   readonly cursor: WorklogChangeCursor | null;
@@ -965,10 +966,10 @@ const make = Effect.gen(function* () {
             ) VALUES (
               ${input.environmentId},
               ${input.label},
-              'synced',
+              ${input.hasMore ? "pending" : "synced"},
               ${input.cursor?.updatedAt ?? null},
               ${input.cursor?.id ?? null},
-              ${input.syncedAt},
+              ${input.hasMore ? null : input.syncedAt},
               NULL
             )
             ON CONFLICT (environment_id) DO UPDATE SET
@@ -976,7 +977,7 @@ const make = Effect.gen(function* () {
               state = excluded.state,
               cursor_updated_at = excluded.cursor_updated_at,
               cursor_id = excluded.cursor_id,
-              last_synced_at = excluded.last_synced_at,
+              last_synced_at = COALESCE(excluded.last_synced_at, peer_worklog_sync_state.last_synced_at),
               error = NULL
           `;
         }),

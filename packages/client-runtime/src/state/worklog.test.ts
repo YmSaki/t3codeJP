@@ -463,6 +463,39 @@ describe("client-runtime worklog state", () => {
         }).entries,
       ).toEqual([]);
     }
+    const other = makeWorklogEntry({ id: WorklogEntryId.make("next-page"), environmentId: mac });
+    const complete = { ...newer, entries: [entry, other] };
+    const interrupted = {
+      ...older,
+      peerSync: [{ ...older.peerSync[0], lastSyncedAt: null }],
+    };
+    for (const responses of [
+      [complete, interrupted],
+      [interrupted, complete],
+    ]) {
+      const cached = resolveWorklogSources(responses).find(
+        (source) => source.environmentId === mac,
+      );
+      expect(cached?.peerSync).toEqual(newer.peerSync[1]);
+      expect(cached?.entries).toEqual([entry, other]);
+    }
+    const noPage = { ...interrupted, environmentId: newer.environmentId, entries: [] };
+    for (const responses of [
+      [noPage, interrupted],
+      [interrupted, noPage],
+    ]) {
+      const cached = resolveWorklogSources(responses).find(
+        (source) => source.environmentId === mac,
+      );
+      expect(cached?.entries).toEqual(interrupted.entries);
+    }
+    const offline = {
+      ...newer,
+      entries: [],
+      peerSync: [{ ...newer.peerSync[1], state: "failed" as const }],
+    };
+    const offlineSources = resolveWorklogSources([older, offline]);
+    expect(offlineSources.find((source) => source.environmentId === mac)?.entries).toEqual([]);
     const empty = resolveWorklogSources([older, { ...newer, entries: [] }]);
     expect(empty.find((source) => source.environmentId === mac)?.entries).toEqual([]);
   });

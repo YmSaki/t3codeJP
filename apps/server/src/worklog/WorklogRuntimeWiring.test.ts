@@ -540,6 +540,8 @@ describe("WorklogRuntimeWiring", () => {
         );
       yield* onOrigin(Migration110Worklog);
 
+      const store = yield* WorklogStore;
+      let stateBetweenPages: string | undefined;
       let oldPeerRejection: string | undefined;
       let callsThisSync = 0;
       const call: PeerMcpClient.PeerMcpClient["Service"]["call"] = (input) => {
@@ -559,12 +561,14 @@ describe("WorklogRuntimeWiring", () => {
         callsThisSync += 1;
         if (failNextSecondPage && callsThisSync === 2) {
           failNextSecondPage = false;
-          return Effect.fail(
-            new OrchestratorMcpFailure({
+          return Effect.gen(function* () {
+            const states = yield* store.listPeerSyncStates.pipe(Effect.orDie);
+            stateBetweenPages = states.find((state) => state.environmentId === envMac)?.state;
+            return yield* new OrchestratorMcpFailure({
               code: "orchestration_error",
               message: "connection dropped: private-peer-detail",
-            }),
-          );
+            });
+          });
         }
         const changes = (
           input.arguments as { changes: { after?: WorklogChangeCursor; limit: number } }
@@ -621,14 +625,15 @@ describe("WorklogRuntimeWiring", () => {
       }
       failNextSecondPage = true;
       yield* tick();
+      assert.strictEqual(stateBetweenPages, "pending");
       const afterDrop = yield* cached();
       assert.strictEqual(afterDrop.entries.length, WORKLOG_SYNC_PAGE_LIMIT);
       assert.deepStrictEqual(afterDrop.peerSync, ["env-mac|failed", "env-old|unsupported"]);
-      const store = yield* WorklogStore;
       const macState = store.listPeerSyncStates.pipe(
         Effect.map((states) => states.find((peer) => peer.environmentId === envMac)),
       );
       const storedFailure = yield* macState;
+      assert.strictEqual(storedFailure?.lastSyncedAt, null);
       const reportedFailure = (yield* service.queryWorklog()).peerSync?.find(
         (p) => p.environmentId === envMac,
       );
@@ -645,6 +650,7 @@ describe("WorklogRuntimeWiring", () => {
       yield* TestClock.adjust(Duration.seconds(299));
       yield* tick();
       const resumed = yield* cached();
+      assert.isString((yield* macState)?.lastSyncedAt);
       assert.strictEqual(resumed.entries.length, WORKLOG_SYNC_PAGE_LIMIT + 1);
       assert.include(resumed.entries, "env-mac|wl-run-run-0000|completed");
       assert.notInclude(resumed.entries.join(","), "env-mac-self");

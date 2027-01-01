@@ -192,7 +192,12 @@ describe("WorklogStore", () => {
         assert.deepStrictEqual(yield* store.queryPeerEntries(), page.entries);
         assert.deepStrictEqual((yield* store.listPeerSyncStates)[0]?.cursor, page.cursor);
         yield* sql`DROP TRIGGER reject_cursor`;
+        yield* store.applyPeerChanges({ ...next, hasMore: true });
+        const partial = (yield* store.listPeerSyncStates)[0];
+        assert.deepStrictEqual(partial?.cursor, next.cursor);
+        assert.strictEqual(partial?.lastSyncedAt, page.syncedAt);
         yield* store.applyPeerChanges(next);
+        assert.strictEqual((yield* store.listPeerSyncStates)[0]?.lastSyncedAt, next.syncedAt);
         yield* store.applyPeerChanges(next);
         assert.deepStrictEqual(yield* store.queryPeerEntries(), [page.entries[0]!, completed]);
         assert.deepStrictEqual((yield* store.listPeerSyncStates)[0]?.cursor, next.cursor);

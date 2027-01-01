@@ -413,38 +413,40 @@ export function resolveWorklogSources(
   responses: ReadonlyArray<WorklogSourceResponse>,
 ): ReadonlyArray<EnvironmentWorklogEntries & { readonly peerSync?: WorklogPeerSyncStatus }> {
   const direct = new Set(responses.map(({ environmentId }) => environmentId));
-  const peers = new Map<
-    EnvironmentId,
-    {
-      environmentId: EnvironmentId;
-      peerSync: WorklogPeerSyncStatus;
-      entries: AgentWorklogEntry[];
-    }
-  >();
+  type PeerCopy = {
+    environmentId: EnvironmentId;
+    peerSync: WorklogPeerSyncStatus;
+    entries: AgentWorklogEntry[];
+  };
+  const peers = new Map<EnvironmentId, PeerCopy>();
   const local = responses.map(({ environmentId, entries, peerSync }) => {
     if (!peerSync?.length) return { environmentId, entries };
-    // A null destination drops this host's copy when a direct or fresher source wins.
-    const linked = new Map<EnvironmentId, AgentWorklogEntry[] | null>();
+    const linked = new Map<EnvironmentId, PeerCopy | null>();
     for (const status of peerSync) {
       const id = status.environmentId;
       if (id === environmentId) continue;
-      const peer = peers.get(id);
-      if (
-        direct.has(id) ||
-        (peer && (peer.peerSync.lastSyncedAt ?? "") >= (status.lastSyncedAt ?? ""))
-      ) {
-        linked.set(id, null);
-        continue;
-      }
-      const copy: AgentWorklogEntry[] = [];
-      linked.set(id, copy);
-      peers.set(id, { environmentId: id, peerSync: status, entries: copy });
+      linked.set(id, direct.has(id) ? null : { environmentId: id, peerSync: status, entries: [] });
     }
     const own: AgentWorklogEntry[] = [];
     for (const entry of entries) {
       const copy = linked.get(entry.environmentId);
       if (copy === undefined) own.push(entry);
-      else copy?.push(entry);
+      else copy?.entries.push(entry);
+    }
+    for (const [id, copy] of linked) {
+      if (!copy) continue;
+      const current = peers.get(id);
+      const syncedAt = copy.peerSync.lastSyncedAt;
+      // Before any host completes its first pull, keep the copy with the most rows.
+      if (
+        !current ||
+        (syncedAt ?? "") > (current.peerSync.lastSyncedAt ?? "") ||
+        (syncedAt === null &&
+          current.peerSync.lastSyncedAt === null &&
+          copy.entries.length > current.entries.length)
+      ) {
+        peers.set(id, copy);
+      }
     }
     return { environmentId, entries: own };
   });

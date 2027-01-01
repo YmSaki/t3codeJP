@@ -155,15 +155,18 @@ const syncPeerWorklog = Effect.fn("WorklogRuntimeWiring.syncPeerWorklog")(functi
       });
     }
     cursor = laterWorklogCursor(cursor, page.nextCursor);
+    // Save progress per page, but only completed pulls can outrank another host’s cache.
+    const hasMore = page.entries.length === WORKLOG_SYNC_PAGE_LIMIT && page.nextCursor !== null;
     yield* store.applyPeerChanges({
       environmentId: peer.environmentId,
+      hasMore,
       label,
       // The peer reports its own id; this environment files them under the id it linked.
       entries: page.entries.map((entry) => ({ ...entry, environmentId: peer.environmentId })),
       cursor,
       syncedAt: DateTime.formatIso(yield* DateTime.now),
     });
-    if (page.entries.length < WORKLOG_SYNC_PAGE_LIMIT || page.nextCursor === null) return;
+    if (!hasMore) return;
     after = page.nextCursor;
   }
 });
