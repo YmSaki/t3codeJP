@@ -2103,6 +2103,9 @@ it.each(["ship it", ""])(
     await userEvent.keyboard("{Enter}");
 
     await expect.element(page.getByText("Choose a workspace", { exact: true })).toBeVisible();
+    const unavailable = "This workspace is no longer available.";
+    await expect.element(page.getByRole("button", { name: unavailable })).toBeDisabled();
+    await expect.element(page.getByText(unavailable, { exact: true })).toBeVisible();
     await expect.element(editor).toHaveTextContent(prompt);
     expect(launch.calls).toEqual([]);
     expect(dispatchedCommands()).toEqual([]);
@@ -2123,6 +2126,7 @@ it.each(["ship it", ""])(
         environmentSelection: "manual",
       }),
     );
+    await expect.element(page.getByText(unavailable, { exact: true })).not.toBeInTheDocument();
     if (prompt) await expect.element(editor).toHaveTextContent(prompt);
   },
 );

@@ -1,4 +1,5 @@
 import { type ThreadEnvMode } from "@t3tools/contracts/environment";
+import { FolderXIcon } from "lucide-react";
 import { isCheckoutDraft } from "../composerDraftStore";
 import { activeTurnChecklist } from "@t3tools/client-runtime/state/turn-item-presentation";
 import { sessionMonitorRowIndex, type MessagesTimelineRow } from "./chat/MessagesTimeline.logic";
@@ -1509,6 +1510,16 @@ export default function ChatView(props: ChatViewProps) {
       connection: activeEnvironment.connection,
     };
   })() as EnvironmentUnavailableState | null;
+  const missingDraftProjectReason =
+    isLocalDraftThread &&
+    draftThread != null &&
+    isCheckoutDraft(draftThread) &&
+    draftThread.promotedTo == null &&
+    activeEnvironment?.connection.phase === "connected" &&
+    activeEnvironmentBootstrapComplete &&
+    activeProject === null
+      ? gt`This workspace is no longer available.`
+      : null;
   const activeProjectIsScratch =
     activeProject !== null &&
     isScratchProject(
@@ -3324,6 +3335,16 @@ export default function ChatView(props: ChatViewProps) {
     );
     const extensionStatusItems = extensionStatusBanner === null ? [] : [extensionStatusBanner];
     const usageLimitsItems = usageLimitsBanner === null ? [] : [usageLimitsBanner];
+    const missingDraftProjectItems: ComposerBannerStackItem[] = missingDraftProjectReason
+      ? [
+          {
+            id: "missing-draft-project",
+            variant: "warning",
+            icon: <FolderXIcon />,
+            title: <span role="status">{missingDraftProjectReason}</span>,
+          },
+        ]
+      : [];
     const projectCloneItems = projectCloneBannerItem === null ? [] : [projectCloneBannerItem];
     const pmDraftSessionItems = pmDraftSessionBanner === null ? [] : [pmDraftSessionBanner];
     // An approval's feedback goes to that approval; the armed session waits for the next message.
@@ -3347,6 +3368,7 @@ export default function ChatView(props: ChatViewProps) {
         ...limitRecoveryItems,
         ...extensionStatusItems,
         ...usageLimitsItems,
+        ...missingDraftProjectItems,
         ...projectCloneItems,
         ...pmDraftSessionItems,
         ...freshSessionItems,
@@ -3362,6 +3384,7 @@ export default function ChatView(props: ChatViewProps) {
       ...limitRecoveryItems,
       ...extensionStatusItems,
       ...usageLimitsItems,
+      ...missingDraftProjectItems,
       ...projectCloneItems,
       ...pmDraftSessionItems,
       ...freshSessionItems,
@@ -4696,7 +4719,8 @@ export default function ChatView(props: ChatViewProps) {
                                 sendDisabledReason={
                                   !canOperateThread
                                     ? gt`This connection cannot change threads.`
-                                    : ((missingWorkspace && !queuedRunEdit.isEditing
+                                    : (missingDraftProjectReason ??
+                                      (missingWorkspace && !queuedRunEdit.isEditing
                                         ? gt`Working folder missing`
                                         : null) ??
                                       threadHandoffSendBlockReason(activeThreadShell, messages) ??
