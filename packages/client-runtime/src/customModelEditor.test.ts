@@ -8,6 +8,7 @@ import {
   optionPresets,
   withNewOption,
   withOption,
+  withOptionPreset,
   withoutOption,
   withCopiedOptions,
   validateDraft,
@@ -72,6 +73,7 @@ describe("custom model editor", () => {
     });
 
     const reopened = draftFromDefinition(definition);
+    expect(draftFromDefinition(definition)).toEqual(reopened);
     expect(reopened.name).toBe("My Model");
     expect(reopened.descriptors.map((descriptor) => descriptor.id)).toEqual([
       "reasoningEffort",
@@ -162,6 +164,7 @@ describe("custom model editor", () => {
       false,
     );
     const cursorCopy = copyOptions(capabilities, ProviderDriverKind.make("cursor"));
+    expect(copyOptions(capabilities, ProviderDriverKind.make("cursor"))).toEqual(cursorCopy);
     expect(cursorCopy.map((option) => option.id)).toEqual(["contextWindow", "thinking"]);
     const authored = { slug: "custom", name: "Custom", capabilities };
     expect(
@@ -173,7 +176,8 @@ describe("custom model editor", () => {
     const preset = optionPresets(ProviderDriverKind.make("codex"), mSource)[0]!;
     const initial = withNewOption(draft({}), preset);
     const added = withNewOption(initial.draft, null);
-    const choice = { ...emptyEditorChoice(), id: "on", label: "On" };
+    expect(withNewOption(initial.draft, null)).toEqual(added);
+    const choice = { ...emptyEditorChoice(added.draft), id: "on", label: "On" };
     const edited = withOption(added.draft, added.key, {
       id: "custom",
       label: "Custom",
@@ -184,7 +188,18 @@ describe("custom model editor", () => {
       ...row.choices.map((item) => item.key),
     ]);
     expect(new Set(keys).size).toBe(keys.length);
-    const saved = definitionFromDraft(withoutOption(edited, initial.key));
+    const remaining = withoutOption(edited, initial.key);
+    const replacement = withOptionPreset(remaining, added.key, preset);
+    expect(withOptionPreset(remaining, added.key, preset)).toEqual(replacement);
+    expect(
+      replacement.descriptors[0]!.choices.every(
+        ({ key }) => key !== choice.key && key !== added.key,
+      ),
+    ).toBe(true);
+    const next = emptyEditorChoice(replacement);
+    expect(emptyEditorChoice(replacement)).toEqual(next);
+    expect(replacement.descriptors[0]!.choices.map(({ key }) => key)).not.toContain(next.key);
+    const saved = definitionFromDraft(remaining);
     expect(saved.capabilities?.optionDescriptors).toEqual([
       { id: "custom", label: "Custom", type: "select", options: [{ id: "on", label: "On" }] },
     ]);

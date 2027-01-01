@@ -1,7 +1,7 @@
 import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { type ProviderAuthMethod, ProviderSetupError } from "@t3tools/contracts/providerSetup";
 import type { ProviderAuthController } from "@t3tools/provider-core/server/auth";
-import { collectUint8StreamText } from "@t3tools/provider-core/server/collectStreamText";
+import { collectUint8StreamText } from "@t3tools/shared/collectStreamText";
 import * as ProviderAuthFlow from "@t3tools/provider-core/server/providerAuthFlow";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { resolveSpawnCommand } from "@t3tools/shared/shell";

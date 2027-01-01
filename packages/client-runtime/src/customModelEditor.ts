@@ -139,10 +139,17 @@ const DESCRIPTOR_PRESETS_BY_KIND: Partial<
   ],
 };
 
-let nextKey = 0;
-function newEditorKey(): string {
-  nextKey += 1;
-  return `k${nextKey}`;
+function editorKeySource(descriptors: readonly EditorDescriptor[]) {
+  const used = new Set(
+    descriptors.flatMap((row) => [row.key, ...row.choices.map((choice) => choice.key)]),
+  );
+  let next = 0;
+  return () => {
+    do {
+      next += 1;
+    } while (used.has(`k${next}`));
+    return `k${next}`;
+  };
 }
 
 /** A preset with its labels in the UI language, which is what the editor copies into a model. */
@@ -160,35 +167,45 @@ function resolveDescriptorPreset(
   };
 }
 
-function choiceFromPreset(choice: {
-  id: string;
-  label: string;
-  isDefault?: boolean;
-}): EditorChoice {
+function choiceFromPreset(
+  choice: {
+    id: string;
+    label: string;
+    isDefault?: boolean;
+  },
+  newEditorKey: () => string,
+): EditorChoice {
   return { key: newEditorKey(), id: choice.id, label: choice.label, isDefault: !!choice.isDefault };
 }
 
-function descriptorFromPreset(preset: DescriptorPreset): EditorDescriptor {
+function descriptorFromPreset(
+  preset: DescriptorPreset,
+  newEditorKey: () => string,
+): EditorDescriptor {
   return {
     key: newEditorKey(),
     type: preset.type,
     id: preset.id,
     label: preset.label,
-    choices: (preset.choices ?? []).map(choiceFromPreset),
+    choices: (preset.choices ?? []).map((choice) => choiceFromPreset(choice, newEditorKey)),
   };
 }
 
-function emptyEditorDescriptor(): EditorDescriptor {
+function emptyEditorDescriptor(newEditorKey: () => string): EditorDescriptor {
   return { key: newEditorKey(), type: "select", id: "", label: "", choices: [] };
 }
 
-export function emptyEditorChoice(): EditorChoice {
+export function emptyEditorChoice(draft: CustomModelDraft): EditorChoice {
+  const newEditorKey = editorKeySource(draft.descriptors);
   return { key: newEditorKey(), id: "", label: "", isDefault: false };
 }
 
 /** Custom entries lack runtime profiles for prompt-injected choices, so do not store them as ordinary
  * options. */
-function descriptorToEditor(descriptor: ProviderOptionDescriptor): EditorDescriptor {
+function descriptorToEditor(
+  descriptor: ProviderOptionDescriptor,
+  newEditorKey: () => string,
+): EditorDescriptor {
   const promptInjected = new Set(
     descriptor.type === "select" ? (descriptor.promptInjectedValues ?? []) : [],
   );
@@ -219,10 +236,13 @@ function descriptorToEditor(descriptor: ProviderOptionDescriptor): EditorDescrip
 }
 
 export function draftFromDefinition(entry: CustomModelDefinition): CustomModelDraft {
+  const newEditorKey = editorKeySource([]);
   return {
     slug: entry.slug,
     name: entry.name === entry.slug ? "" : entry.name,
-    descriptors: (entry.capabilities?.optionDescriptors ?? []).map(descriptorToEditor),
+    descriptors: (entry.capabilities?.optionDescriptors ?? []).map((descriptor) =>
+      descriptorToEditor(descriptor, newEditorKey),
+    ),
   };
 }
 
@@ -230,10 +250,12 @@ export function draftFromDefinition(entry: CustomModelDefinition): CustomModelDr
 function descriptorsFromCapabilities(
   capabilities: ModelCapabilities | null | undefined,
   driverKind: ProviderDriverKind | null,
+  descriptors: readonly EditorDescriptor[],
 ): EditorDescriptor[] {
+  const newEditorKey = editorKeySource(descriptors);
   return (capabilities?.optionDescriptors ?? [])
     .filter((descriptor) => driverKind !== "claudeAgent" || descriptor.id !== "contextWindow")
-    .map(descriptorToEditor);
+    .map((descriptor) => descriptorToEditor(descriptor, newEditorKey));
 }
 
 export function validateDraft(draft: CustomModelDraft, resolve: M = mSource): string | null {
@@ -361,7 +383,11 @@ export function withNewOption(
   draft: CustomModelDraft,
   preset: DescriptorPreset | null,
 ): { readonly draft: CustomModelDraft; readonly key: string } {
-  const added = preset === null ? emptyEditorDescriptor() : descriptorFromPreset(preset);
+  const newEditorKey = editorKeySource(draft.descriptors);
+  const added =
+    preset === null
+      ? emptyEditorDescriptor(newEditorKey)
+      : descriptorFromPreset(preset, newEditorKey);
   return { draft: { ...draft, descriptors: [...draft.descriptors, added] }, key: added.key };
 }
 
@@ -370,8 +396,9 @@ export const withOptionPreset = (
   draft: CustomModelDraft,
   key: string,
   preset: DescriptorPreset | null,
-): CustomModelDraft =>
-  withOption(
+): CustomModelDraft => {
+  const newEditorKey = editorKeySource(draft.descriptors);
+  return withOption(
     draft,
     key,
     preset === null
@@ -380,11 +407,12 @@ export const withOptionPreset = (
           id: preset.id,
           label: preset.label,
           type: preset.type,
-          choices: (preset.choices ?? []).map(choiceFromPreset),
+          choices: (preset.choices ?? []).map((choice) => choiceFromPreset(choice, newEditorKey)),
           currentBooleanValue: undefined,
           description: undefined,
         },
   );
+};
 
 /** Only one choice is the default. */
 export const withChoice = (
@@ -416,7 +444,7 @@ export const withCopiedOptions = (
   driver: ProviderDriverKind | null,
 ): CustomModelDraft => ({
   ...draft,
-  descriptors: descriptorsFromCapabilities(model.capabilities, driver),
+  descriptors: descriptorsFromCapabilities(model.capabilities, driver, draft.descriptors),
 });
 
 export function readInstanceCustomModels(

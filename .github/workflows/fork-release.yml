@@ -208,10 +208,26 @@ jobs:
           node scripts/update-release-package-versions.ts "$VERSION"
           vp run build:desktop:bundle
 
+      - name: Check hidden bundle files before upload
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -s apps/server/dist/client/.vite/manifest.json
+          unexpected=$(find apps/server/dist apps/desktop/dist-electron \
+            -type l -print -quit -o -path '*/.*' ! -type d \
+            ! -path 'apps/server/dist/client/.vite/manifest.json' \
+            ! -path 'apps/server/dist/client/.well-known/apple-app-site-association.json' \
+            ! -path 'apps/server/dist/client/.well-known/assetlinks.json' -print -quit)
+          if [[ -n "$unexpected" ]]; then
+            echo "::error::Unexpected hidden file or symbolic link in the JavaScript bundle."
+            exit 1
+          fi
+
       - name: Upload JavaScript bundle
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: js-bundle
+          include-hidden-files: true
           path: |
             apps/server/dist
             apps/desktop/dist-electron

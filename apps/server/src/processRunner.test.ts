@@ -1,6 +1,6 @@
 import * as Schema from "effect/Schema";
 import * as Cause from "effect/Cause";
-import { isWindowsCommandNotFound } from "@t3tools/provider-core/server/snapshotProbe";
+import { isWindowsCommandNotFound } from "@t3tools/shared/spawnAndCollect";
 // oxlint-disable effecttsgo/node-builtin-import -- Tests kill the server or its helper and watch commands through a FIFO.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
