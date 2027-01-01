@@ -46,6 +46,7 @@ import {
   ThreadRowTrailingStatus,
   ThreadSearchPullRequestNumber,
 } from "./ThreadStatusIndicators";
+import { useThreadSearchProjectTitles } from "~/state/metaProjects";
 import { threadOpens } from "~/state/threadOpens";
 
 type PaletteProviderEntry = Pick<
@@ -155,6 +156,7 @@ function useThreadActionItems(input: {
   const messages = useMessages();
   const gt = useGT();
   const threads = usePaletteThreadShells();
+  const projectTitleOf = useThreadSearchProjectTitles();
   const { projectEnvironmentLocationById } = useEnvironmentLookups();
   const providerEntryByEnvironmentAndInstanceId = useAtomValue(
     providerEntryByEnvironmentAndInstanceIdAtom,
@@ -171,6 +173,7 @@ function useThreadActionItems(input: {
         : {}),
       ...(activeThread ? { activeThread } : {}),
       projectByKey,
+      projectTitleOf,
       icon: <MessageSquareIcon className={ITEM_ICON_CLASS} />,
       renderLeadingContent: (thread) => <ThreadRowLeadingStatus thread={thread} />,
       renderTrailingContent: (thread) => (

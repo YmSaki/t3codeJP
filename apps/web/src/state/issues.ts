@@ -6,7 +6,8 @@ import {
   type IssueListTarget,
   type MergedIssueList,
 } from "@t3tools/client-runtime/state/issues";
-import { useAtomValue } from "@effect/atom-react";
+import { useContext } from "react";
+import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import { useMessages } from "gt-react";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { IssueState, ThreadIssueLink } from "@t3tools/contracts/issue";
@@ -15,7 +16,11 @@ import * as Atom from "effect/reactivity/Atom";
 import { connectionAtomRuntime } from "../connection/runtime";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { environmentPresentations } from "./presentation";
-import { formatEnvironmentQueryError, useEnvironmentQueryData } from "./query";
+import {
+  formatEnvironmentQueryError,
+  peekEnvironmentQueryData,
+  useEnvironmentQueryData,
+} from "./query";
 
 export type { IssueListTarget };
 
@@ -28,6 +33,17 @@ function useLinkedIssueReadMode(environmentId: EnvironmentId, enabled: boolean) 
     if (capabilities?.issues !== true) return null;
     return capabilities.gitLabIssueSummaries === true ? "summary" : "detail";
   });
+}
+
+export function useCachedLinkedIssue(environmentId: EnvironmentId, link: ThreadIssueLink) {
+  const registry = useContext(RegistryContext);
+  const mode = useLinkedIssueReadMode(environmentId, true);
+  const read = (kind: "summary" | "detail") =>
+    peekEnvironmentQueryData(registry, issueEnvironment.linked(environmentId, link, kind));
+  return {
+    supported: mode !== null,
+    issue: mode === null ? null : (read(mode) ?? (mode === "summary" ? read("detail") : null)),
+  };
 }
 
 export function useLinkedIssueDetail(

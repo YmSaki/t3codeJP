@@ -4,8 +4,10 @@ import { useStableCallback } from "~/hooks/useStableCallback";
 import type { ResolvedKeybindingsConfig } from "@t3tools/contracts/keybindings";
 import { LegendList, type LegendListRef } from "@legendapp/list/react";
 import { ChevronRightIcon } from "lucide-react";
-import { type ComponentProps, Fragment, memo, type RefObject, useState } from "react";
-import { T } from "gt-react";
+import { type ComponentProps, Fragment, memo, type RefObject, use, useState } from "react";
+import { T, useGT } from "gt-react";
+import { CommandPaletteThreadQueryContext } from "./CommandPaletteThreadItems";
+import { ThreadSearchLinks } from "./ThreadSearchLinks";
 import { createStore, useStore } from "zustand";
 import { cn } from "~/lib/utils";
 import { textDirection } from "~/textDirection";
@@ -261,6 +263,7 @@ function CommandPaletteResultContent({
   item: CommandPaletteActionItem | CommandPaletteSubmenuItem;
   descriptionBelow?: boolean;
 }) {
+  const gt = useGT();
   const { title } = item;
   const inlineDescription =
     item.description &&
@@ -296,6 +299,11 @@ function CommandPaletteResultContent({
               {title}
             </span>
           )}
+          {item.threadSearch?.settled ? (
+            <span className="shrink-0 text-xs text-muted-foreground">{gt({
+              context: "thread status",
+            })`Settled`}</span>
+          ) : null}
           {inlineDescription ? (
             <span
               className="min-w-0 max-w-[45%] shrink-0 truncate text-muted-foreground/70 text-xs"
@@ -326,6 +334,17 @@ function DisabledCommandPaletteResultRow(props: {
   );
 }
 
+function PaletteSearchLinks({
+  thread,
+  onOpen,
+}: {
+  thread: NonNullable<CommandPaletteActionItem["searchThread"]>;
+  onOpen: () => void;
+}) {
+  const query = use(CommandPaletteThreadQueryContext);
+  return query.trim() ? <ThreadSearchLinks thread={thread} query={query} onOpen={onOpen} /> : null;
+}
+
 const CommandPaletteResultRow = memo(function CommandPaletteResultRow(props: {
   index?: number;
   item: CommandPaletteActionItem | CommandPaletteSubmenuItem;
@@ -343,7 +362,7 @@ const CommandPaletteResultRow = memo(function CommandPaletteResultRow(props: {
       )
     : null;
 
-  return (
+  const option = (
     <CommandItem
       {...(props.index === undefined ? {} : { index: props.index })}
       value={props.item.value}
@@ -397,6 +416,16 @@ const CommandPaletteResultRow = memo(function CommandPaletteResultRow(props: {
         <ChevronRightIcon className="-me-0.5 ms-auto size-4 shrink-0 text-muted-foreground/70" />
       ) : null}
     </CommandItem>
+  );
+  if (!props.item.searchThread) return option;
+  return (
+    <>
+      {option}
+      <PaletteSearchLinks
+        thread={props.item.searchThread}
+        onOpen={() => props.onExecuteItem(props.item)}
+      />
+    </>
   );
 });
 

@@ -3,7 +3,7 @@ import * as Atom from "effect/reactivity/Atom";
 import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { describe, expect, it, vi } from "vite-plus/test";
 
-import { environmentQueryDataAtom } from "./query";
+import { environmentQueryDataAtom, peekEnvironmentQueryData } from "./query";
 
 interface Metadata {
   readonly kind: "file" | "directory";
@@ -11,6 +11,27 @@ interface Metadata {
 }
 
 describe("environmentQueryDataAtom", () => {
+  it("lets search read the shared answer without starting a query or its mount refresh", () => {
+    const registry = AtomRegistry.make();
+    const load = vi.fn(() => AsyncResult.success("cached"));
+    const cache = Atom.make(() => load());
+    const refresh = vi.fn();
+    const query = Atom.transform(
+      cache,
+      (get) => {
+        refresh();
+        return get(cache);
+      },
+      { initialValueTarget: cache },
+    );
+    expect(peekEnvironmentQueryData(registry, query)).toBeNull();
+    expect(load).not.toHaveBeenCalled();
+    registry.get(cache);
+    expect(peekEnvironmentQueryData(registry, query)).toBe("cached");
+    expect(refresh).not.toHaveBeenCalled();
+    registry.dispose();
+  });
+
   it("holds through a refetch that brings the same data back, and passes a change on", () => {
     const loaded = AsyncResult.success<Metadata>(
       { kind: "file", byteLength: 12 },

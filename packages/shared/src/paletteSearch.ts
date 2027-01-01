@@ -2208,6 +2208,25 @@ export function findNamedThreadPullRequest<
   );
 }
 
+function namedIssue<T extends NonNullable<ThreadSearchSubject["issues"]>[number]>(
+  query: LinkedItemQuery,
+  issues: ReadonlyArray<T> | undefined,
+) {
+  return issues?.find((issue) => {
+    const key = issue.displayKey.toLowerCase().replace(/^#/, "");
+    const scoped = issue.displayKey.startsWith("#") ? [issue.scope + issue.displayKey] : [];
+    return linkedItemQueryNames(query, key, "issue", [issue.url, ...scoped]);
+  });
+}
+
+export function findNamedThreadIssue<T extends NonNullable<ThreadSearchSubject["issues"]>[number]>(
+  normalizedQuery: string,
+  issues: ReadonlyArray<T>,
+) {
+  const query = parseLinkedItemQuery(normalizedQuery);
+  return query === null ? undefined : namedIssue(query, issues);
+}
+
 /** The linked pull request or issue the whole query names, as a hint for the result row. */
 function linkedItemHint(
   query: LinkedItemQuery,
@@ -2230,22 +2249,14 @@ function linkedItemHint(
       }
     }
   }
-  const issues = thread.issues;
-  if (!issues || issues.length === 0) return undefined;
-  for (let index = 0; index < issues.length; index++) {
-    const issue = issues[index]!;
-    const key = issue.displayKey.toLowerCase().replace(/^#/, "");
-    const scoped = issue.displayKey.startsWith("#") ? [issue.scope + issue.displayKey] : [];
-    if (linkedItemQueryNames(query, key, "issue", [issue.url, ...scoped])) {
-      return {
-        field: "issue",
-        label: "Issue",
-        text: issue.title ? `${issue.displayKey} ${issue.title}` : issue.displayKey,
-        ranges: [{ start: 0, end: issue.displayKey.length }],
-      };
-    }
-  }
-  return undefined;
+  const issue = namedIssue(query, thread.issues);
+  if (!issue) return undefined;
+  return {
+    field: "issue",
+    label: "Issue",
+    text: issue.title ? `${issue.displayKey} ${issue.title}` : issue.displayKey,
+    ranges: [{ start: 0, end: issue.displayKey.length }],
+  };
 }
 
 // Picks expire from the pick time; opening a thread another way must not extend their priority.

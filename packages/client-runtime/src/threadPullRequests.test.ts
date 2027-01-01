@@ -264,6 +264,7 @@ describe("threadSearchPullRequests", () => {
       }),
     ).toEqual([
       {
+        link: expect.objectContaining({ repository: "pingdotgg/t3code", number: 42 }),
         number: 42,
         title: "Fix login crash",
         references: ["pingdotgg/t3code#42", "https://github.com/pingdotgg/t3code/pull/42"],

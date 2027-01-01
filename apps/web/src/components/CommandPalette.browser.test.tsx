@@ -2,6 +2,14 @@ import "~/index.css";
 import { type DesktopWindowCaptureBridge } from "@t3tools/contracts/desktopWindowCapture";
 import { isCommandPaletteOpen } from "../commandPaletteBus";
 import { WindowSharingStatusHost } from "./desktop/WindowSharingStatus";
+import { RegistryContext } from "@effect/atom-react";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import { issueEnvironment } from "../state/issues";
+import { environmentPresentations } from "../state/presentation";
+import { selectActiveRightPanelSurface, useRightPanelStore } from "../rightPanelStore";
+import type { ServerConfig } from "@t3tools/contracts/server";
+import { IssueTrackerKind } from "@t3tools/contracts/issue";
 import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
@@ -168,6 +176,117 @@ describe("CommandPalette open intents", () => {
     await expect.element(page.getByTestId("command-palette")).not.toBeInTheDocument();
     expect(isCommandPaletteOpen()).toBe(false);
     await expect.element(page.getByRole("button", { name: "Stop sharing" })).toBeVisible();
+  });
+
+  it("keeps same-number links with their own project and thread in search", async () => {
+    const projects = [makeProject("Atlas"), makeProject("Beacon")];
+    const threads = projects.map((project, index) => {
+      const repository = `acme/${project.title.toLowerCase()}`;
+      const linkedAt = "2026-03-01T00:00:00.000Z";
+      return makeThreadFixture({
+        id: ThreadId.make(`task-${index}`),
+        environmentId: project.environmentId,
+        projectId: project.id,
+        title: "Fix sign-in redirect",
+        settledOverride: "settled",
+        issues: [
+          {
+            tracker: IssueTrackerKind.make("github"),
+            host: "github.com",
+            scope: repository,
+            key: "156",
+            displayKey: "#156",
+            projectId: project.id,
+            url: `https://github.com/${repository}/issues/156`,
+            title: "Sign-in redirect loop",
+            linkedAt,
+            source: "manual",
+          },
+        ],
+        pullRequests: [
+          {
+            host: "github.com",
+            repository,
+            number: 163,
+            url: `https://github.com/${repository}/pull/163`,
+            source: "manual",
+            linkedAt,
+            snapshot: {
+              state: index === 0 ? "merged" : "open",
+              reviewDecision: index === 0 ? null : "review-required",
+              title: "Restore the return URL",
+              headBranch: "redirect",
+              baseBranch: "main",
+              isDraft: false,
+              updatedAt: null,
+              syncedAt: linkedAt,
+            },
+            stack: null,
+          },
+        ],
+      });
+    });
+    setup({ projects, threads });
+    const environmentId = EnvironmentId.make("local");
+    const atlasLink = threads[0]!.issues![0]!;
+    const beaconLink = threads[1]!.issues![0]!;
+    const cached = issueEnvironment.linked(environmentId, atlasLink, "detail");
+    const uncached = issueEnvironment.linked(environmentId, beaconLink, "detail");
+    const registry = AtomRegistry.make({
+      initialValues: [
+        [
+          cached,
+          AsyncResult.success({ ...atlasLink, state: { category: "closed", name: "Closed" } }),
+          { skipInitialRun: true },
+        ],
+      ],
+    });
+    using cleanup = new DisposableStack();
+    cleanup.defer(() => registry.dispose());
+    using _config = vi
+      .spyOn(environmentPresentations.serverConfigsAtom, "read")
+      .mockReturnValue(
+        new Map([
+          [
+            environmentId,
+            { environment: { capabilities: { issues: true } } } as unknown as ServerConfig,
+          ],
+        ]),
+      );
+    cleanup.defer(registry.mount(cached.initialValueTarget ?? cached));
+    const previousPanel = useRightPanelStore.getState();
+    cleanup.defer(() => useRightPanelStore.setState(previousPanel, true));
+    await using screen = await render(
+      <RegistryContext value={registry}>
+        <CommandPalette>{null}</CommandPalette>
+      </RegistryContext>,
+    );
+    openCommandPalette({ query: "#156" });
+    await expect.element(page.getByRole("option", { name: /Atlas/ })).toBeVisible();
+    await expect
+      .element(page.getByRole("link", { name: /acme\/atlas.*#156.*Closed/ }))
+      .toBeVisible();
+    const atlas = page.getByRole("link", { name: /acme\/atlas.*#163.*Merged/ });
+    const beacon = page.getByRole("link", { name: /acme\/beacon.*#163.*Awaiting review/ });
+    await expect.element(atlas).toHaveAttribute("href", "https://github.com/acme/atlas/pull/163");
+    await expect.element(beacon).toHaveAttribute("href", "https://github.com/acme/beacon/pull/163");
+    await expect
+      .element(page.getByRole("link", { name: /acme\/beacon.*#156.*Not checked/ }))
+      .toHaveAttribute("href", "https://github.com/acme/beacon/issues/156");
+    expect(registry.getNodes().has(uncached.initialValueTarget ?? uncached)).toBe(false);
+    await userEvent.click(page.getByRole("link", { name: /acme\/beacon.*#156/ }));
+    expect(
+      selectActiveRightPanelSurface(useRightPanelStore.getState().byThreadKey, {
+        environmentId,
+        threadId: threads[1]!.id,
+      }),
+    ).toMatchObject({
+      kind: "issue",
+      projectId: beaconLink.projectId,
+      scope: "acme/beacon",
+      key: "156",
+    });
+    await vi.waitFor(() => expect(screen.router?.state.location.pathname).toBe("/local/task-1"));
   });
 
   it("updates a retained thread's PR number as the query changes and opens the selected environment", async () => {

@@ -110,7 +110,7 @@ export function SidebarThreadSearchResults({
   settledThreadKeys: ReadonlySet<string>;
   projectByKey: ReadonlyMap<string, NonNullable<RowProps["project"]>>;
   projectIconFallbacksByKey: ReadonlyMap<string, NonNullable<RowProps["projectIconFallbacks"]>>;
-  projectDisplayNameByKey: ReadonlyMap<string, string>;
+  projectTitleOf: (thread: EnvironmentThreadShell) => string | null;
   environmentLabelById: ReadonlyMap<string, string>;
   environmentMachineById: ReadonlyMap<string, RowProps["environmentMachine"]>;
   providerEntriesByEnvironment: ReadonlyMap<string, RowProps["providerEntryByInstanceId"]>;
@@ -153,7 +153,7 @@ export function SidebarThreadSearchResults({
             thread={thread}
             project={props.projectByKey.get(projectKey) ?? null}
             projectIconFallbacks={props.projectIconFallbacksByKey.get(projectKey)}
-            projectDisplayName={props.projectDisplayNameByKey.get(projectKey) ?? null}
+            projectDisplayName={props.projectTitleOf(thread)}
             environmentLabel={props.environmentLabelById.get(thread.environmentId) ?? null}
             environmentMachine={props.environmentMachineById.get(thread.environmentId) ?? "server"}
             providerEntryByInstanceId={
@@ -167,7 +167,7 @@ export function SidebarThreadSearchResults({
             resultIndex={index}
             searchMatch={searchMatch}
             // Rows get only the queries they show, so typing does not render the others.
-            searchQuery={hasPullRequest ? props.searchQuery : ""}
+            searchQuery={hasPullRequest || thread.issues?.length ? props.searchQuery : ""}
             searchMatchQuery={searchMatch ? props.searchMatchQuery : ""}
             onHighlight={props.onHighlight}
             onSelect={props.onSelect}

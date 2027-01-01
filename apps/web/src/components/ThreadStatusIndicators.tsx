@@ -233,7 +233,7 @@ export function useThreadDisplayedPullRequest(
   };
 }
 
-function linkedPullRequestReference(fallback: ThreadLinkedPullRequest) {
+export function linkedPullRequestReference(fallback: ThreadLinkedPullRequest) {
   const host = sourceControlClients.parseChangeRequestUrl(fallback.url)?.link.host;
   return { ...fallback, ...(host === undefined ? {} : { host }) };
 }
@@ -1255,7 +1255,7 @@ export function ThreadRowLeadingStatus({ thread }: { thread: SidebarThreadSummar
   const linkedPullRequest = useLinkedThreadPullRequest(
     thread.environmentId,
     thread.linkedPullRequest,
-    leaseLiveStatus,
+    false,
     thread.pullRequests,
     thread.branchPullRequest,
     thread.projectId,
@@ -1426,12 +1426,10 @@ function settledPrHoverColorClass(state: ThreadPullRequestBadge["state"]): strin
 export function ThreadSearchPullRequestNumber({
   thread,
   query,
-  enabled = true,
   settled = false,
 }: {
   thread: SidebarThreadSummary;
   query: string;
-  enabled?: boolean;
   settled?: boolean;
 }) {
   const match = findNamedThreadPullRequest(
@@ -1443,7 +1441,7 @@ export function ThreadSearchPullRequestNumber({
   const linked = useLinkedThreadPullRequest(
     thread.environmentId,
     thread.linkedPullRequest,
-    enabled && matched,
+    false,
     thread.pullRequests,
     thread.branchPullRequest,
     thread.projectId,
