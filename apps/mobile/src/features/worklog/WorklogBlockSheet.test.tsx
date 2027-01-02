@@ -9,6 +9,8 @@ import type { AgentWorklogEntry } from "@t3tools/contracts/worklog";
 const state = vi.hoisted(() => ({
   view: null as ReturnType<typeof mergeEnvironmentWorklogs> | null,
   dispatch: vi.fn(),
+  comparisons: vi.fn(() => null),
+  peerSync: [] as { environmentId: string }[],
 }));
 vi.mock("@react-navigation/native", () => ({
   useNavigation: () => ({ dispatch: state.dispatch }),
@@ -36,11 +38,21 @@ vi.mock("../../components/ui/SheetHeader", () => ({ SheetHeader: () => null }));
 vi.mock("../../components/ui/ListSection", () => ({
   ListSection: ({ children }: React.PropsWithChildren) => <div>{children}</div>,
 }));
-vi.mock("./useWorklogDay", () => ({ useWorklogDay: () => ({ view: state.view }) }));
+vi.mock("./useWorklogDay", () => ({
+  useWorklogDay: () => ({ view: state.view, peerSync: state.peerSync }),
+}));
+vi.mock("../../state/entities", () => ({
+  useEnvironmentServerConfig: () => ({ environment: { capabilities: { pmWorklog: true } } }),
+}));
+vi.mock("../../state/worklog", () => ({
+  worklogEnvironment: { comparisons: state.comparisons },
+}));
 import { WorklogBlockSheet } from "./WorklogBlockSheet";
 
 it("opens a backfilled block in the queried connection on Mobile", () => {
   state.dispatch.mockReset();
+  state.comparisons.mockClear();
+  state.peerSync = [];
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   const entry = {
     id: "shared",
@@ -80,6 +92,20 @@ it("opens a backfilled block in the queried connection on Mobile", () => {
         />,
       ),
     );
+    expect(state.comparisons).toHaveBeenCalledWith({
+      environmentId: "env-a",
+      input: { environmentId: "env-a", runIds: ["shared-run"], includeChoices: false },
+    });
+    state.comparisons.mockClear();
+    state.peerSync = [{ environmentId: "env-a" }];
+    act(() =>
+      root.render(
+        <WorklogBlockSheet
+          route={{ params: { anchorMs: 0, blockId: state.view!.blocks[0]!.id } }}
+        />,
+      ),
+    );
+    expect(state.comparisons).not.toHaveBeenCalled();
     act(() => container.querySelector("button")!.click());
     expect(state.dispatch).toHaveBeenCalledWith({
       type: "REPLACE",

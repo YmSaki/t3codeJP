@@ -600,6 +600,9 @@ import {
   PmDispatchBatchResult,
   PmDispatchError,
   PmThreadNotFoundError,
+  PmReadWorklog,
+  PmLinkWorklog,
+  PmWorklogSnapshot,
   PmWorkerPolicy,
   PmWorkerStatus,
   ThreadRole,
@@ -1015,6 +1018,8 @@ export const WS_METHODS = {
   agentSessionsScanAll: "agentSessions.scanAll",
   agentSessionsImportSelected: "agentSessions.importSelected",
 
+  pmReadWorklog: "pm.readWorklog",
+  pmLinkWorklog: "pm.linkWorklog",
   worklogQuery: "worklog.query",
   worklogGetStats: "worklog.getStats",
   worklogBackfill: "worklog.backfill",
@@ -3645,6 +3650,17 @@ const CreatedIcalFeedRpcSchema = Schema.Struct({
   rawToken: Schema.String,
 });
 
+const WsPmReadWorklogRpc = Rpc.make(WS_METHODS.pmReadWorklog, {
+  payload: PmReadWorklog,
+  success: PmWorklogSnapshot,
+  error: workPlanError,
+});
+const WsPmLinkWorklogRpc = Rpc.make(WS_METHODS.pmLinkWorklog, {
+  payload: PmLinkWorklog,
+  success: Schema.Void,
+  error: workPlanError,
+});
+
 const WsWorklogQueryRpc = Rpc.make(WS_METHODS.worklogQuery, {
   payload: Schema.Struct({
     filter: Schema.optional(WorklogFilter),
@@ -4067,6 +4083,8 @@ export const WsRpcGroup = RpcGroup.make(
   WsRepoMonitorListPresetsRpc,
   WsAgentSessionsScanAllRpc,
   WsAgentSessionsImportSelectedRpc,
+  WsPmReadWorklogRpc,
+  WsPmLinkWorklogRpc,
   WsWorklogQueryRpc,
   WsWorklogGetStatsRpc,
   WsWorklogBackfillRpc,

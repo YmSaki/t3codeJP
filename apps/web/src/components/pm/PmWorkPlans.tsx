@@ -2,7 +2,9 @@ import { useAtomValue } from "@effect/atom-react";
 import { selectPmWorkPlan } from "@t3tools/client-runtime/state/pmBoard";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import { CommandId, type EnvironmentId, type ThreadId } from "@t3tools/contracts/baseSchemas";
+import { useServerConfigs } from "~/state/entities";
 import {
+  PlannedMinutes,
   PmSaveWorkPlanInput,
   PmWorkPlanError,
   type PmWorkPlan,
@@ -20,7 +22,7 @@ import { Input } from "../ui/input";
 
 const isPlanInput = Schema.is(PmSaveWorkPlanInput);
 const isPlanError = Schema.is(PmWorkPlanError);
-
+const isEstimate = Schema.is(Schema.NullOr(PlannedMinutes));
 const stages = {
   unstarted: msg("Not started"),
   preparing: msg("Preparing"),
@@ -41,6 +43,8 @@ export function PmWorkPlans({
 }: Target & { available: boolean }) {
   const gt = useGT();
   const m = useMessages();
+  const estimates =
+    useServerConfigs().get(environmentId)?.environment.capabilities.pmWorklog === true;
   const [selection, select] = useState<{ planId: string; revision?: number } | null>(null);
   const [editing, edit] = useState<PmWorkPlan | null | undefined>(undefined);
   const canSave = useAtomValue(pmBoardEnvironment.saveWorkPlan.permissionAtom(environmentId));
@@ -89,6 +93,7 @@ export function PmWorkPlans({
       <p className="text-muted-foreground">{gt`Progress is recorded manually. Saving does not start work.`}</p>
       {editing !== undefined ? (
         <PlanEditor
+          estimates={estimates}
           environmentId={environmentId}
           pmThreadId={pmThreadId}
           canSave={available && canSave}
@@ -173,6 +178,11 @@ export function PmWorkPlans({
                     <p>
                       {gt`Requirement`} · {wp.requirement}
                     </p>
+                    {estimates ? (
+                      <p>
+                        {gt`Planned minutes`} · {wp.plannedMinutes ?? gt`Not estimated`}
+                      </p>
+                    ) : null}
                     <p>
                       {gt`Specification`} · {wp.specification}
                     </p>
@@ -193,6 +203,7 @@ export function PmWorkPlans({
 }
 
 function PlanEditor({
+  estimates,
   environmentId,
   pmThreadId,
   plan,
@@ -200,6 +211,7 @@ function PlanEditor({
   onConflict,
   canSave,
 }: Target & {
+  estimates: boolean;
   canSave: boolean;
   onConflict: () => void;
   plan: PmWorkPlan | null;
@@ -224,6 +236,12 @@ function PlanEditor({
         .split(separator)
         .map((item) => item.trim())
         .filter(Boolean);
+    const minutes = (i: number) =>
+      value("minutes" + i) === "" ? null : Number(value("minutes" + i));
+    if (estimates && rows.some((i) => !isEstimate(minutes(i)))) {
+      setError(gt`Enter a positive whole number of minutes or leave blank.`);
+      return;
+    }
     const draft = {
       pmThreadId,
       planId: plan?.planId ?? null,
@@ -239,6 +257,7 @@ function PlanEditor({
         dependencies: list("dependencies" + i),
         issues: list("issues" + i),
         stage: value("stage" + i),
+        ...(estimates ? { plannedMinutes: minutes(i) } : {}),
         waiting: value("waiting" + i) || null,
         withdrawn: fields.has("withdrawn" + i),
       })),
@@ -303,6 +322,19 @@ function PlanEditor({
                 {gt`Title`}
                 <Input required name={"title" + i} defaultValue={wp?.title} />
               </label>
+              {estimates ? (
+                <label>
+                  {gt`Planned minutes`}
+                  <Input
+                    type="number"
+                    min={1}
+                    step={1}
+                    name={"minutes" + i}
+                    placeholder={gt`Not estimated`}
+                    defaultValue={wp?.plannedMinutes ?? ""}
+                  />
+                </label>
+              ) : null}
               <label>
                 {gt`Group path`}
                 <Input placeholder="A / B" name={"path" + i} defaultValue={wp?.path.join(" / ")} />

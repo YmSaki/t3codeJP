@@ -9,6 +9,8 @@ import { Button } from "../../components/ui/Button";
 import { pmBoardEnvironment } from "../../state/pmBoard";
 import { useEnvironmentQuery } from "../../state/query";
 
+import { useEnvironmentServerConfig } from "../../state/entities";
+
 const stages = {
   unstarted: msg("Not started"),
   preparing: msg("Preparing"),
@@ -29,6 +31,8 @@ export function PmWorkPlans({
 }) {
   const gt = useGT();
   const m = useMessages();
+  const estimates =
+    useEnvironmentServerConfig(environmentId)?.environment.capabilities.pmWorklog === true;
   const [selection, select] = useState<{ planId: string; revision?: number } | null>(null);
   const plans = useEnvironmentQuery(
     pmBoardEnvironment.workPlans({ environmentId, input: { pmThreadId } }),
@@ -113,6 +117,11 @@ export function PmWorkPlans({
               <Text className="text-xs text-muted-foreground">
                 {gt`Requirement`} · {wp.requirement}
               </Text>
+              {estimates ? (
+                <Text className="text-xs text-muted-foreground">
+                  {gt`Planned minutes`} · {wp.plannedMinutes ?? gt`Not estimated`}
+                </Text>
+              ) : null}
               <Text className="text-xs text-muted-foreground">
                 {gt`Specification`} · {wp.specification}
               </Text>

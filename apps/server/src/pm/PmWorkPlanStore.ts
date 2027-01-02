@@ -12,24 +12,30 @@ import * as SqlClient from "effect/sql/SqlClient";
 import { reviseWorkPlan } from "./pmWorkPlan.core.ts";
 
 const planJson = Schema.fromJsonString(PmWorkPlan);
-const decodePlan = Schema.decodeUnknownEffect(planJson);
+export const decodePlan = Schema.decodeUnknownEffect(planJson);
 const encodePlan = Schema.encodeEffect(planJson);
 const isPlanError = Schema.is(PmWorkPlanError);
 const decodeSummaries = Schema.decodeUnknownEffect(
   Schema.Array(Schema.fromJsonString(PmWorkPlanSummary)),
 );
 
-const failure = (cause: unknown) =>
+export const failure = (cause: unknown) =>
   isPlanError(cause) ? cause : new PmWorkPlanError({ reason: "storage" });
+
+export const activePmThreads = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  return sql`
+    SELECT config.thread_id FROM pm_thread_configs AS config
+    JOIN orchestration_v2_projection_threads AS thread ON thread.thread_id = config.thread_id
+    WHERE config.role = 'pm' AND thread.deleted_at IS NULL
+  `;
+});
 
 export const make = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
+  const owners = yield* activePmThreads;
   const requirePm = Effect.fn("PmStore.requirePm")(function* (pmThreadId: ThreadId) {
-    const rows = yield* sql`
-      SELECT 1 FROM pm_thread_configs AS config
-      JOIN orchestration_v2_projection_threads AS thread ON thread.thread_id = config.thread_id
-      WHERE config.thread_id = ${pmThreadId} AND config.role = 'pm' AND thread.deleted_at IS NULL
-    `;
+    const rows = yield* sql`SELECT 1 FROM (${owners}) WHERE thread_id = ${pmThreadId}`;
     if (!rows.length) return yield* new PmWorkPlanError({ reason: "unavailable" });
   });
 

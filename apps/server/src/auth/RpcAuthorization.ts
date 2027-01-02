@@ -304,6 +304,7 @@ export const RPC_REQUIRED_SCOPES = {
   [WS_METHODS.repoMonitorDryRun]: AuthOrchestrationReadScope,
   [WS_METHODS.repoMonitorListPresets]: AuthOrchestrationReadScope,
   [WS_METHODS.agentSessionsScanAll]: AuthOrchestrationReadScope,
+  [WS_METHODS.pmReadWorklog]: AuthOrchestrationReadScope,
   [WS_METHODS.worklogQuery]: AuthOrchestrationReadScope,
   [WS_METHODS.worklogGetStats]: AuthOrchestrationReadScope,
   [WS_METHODS.worklogListIcalFeeds]: AuthOrchestrationReadScope,

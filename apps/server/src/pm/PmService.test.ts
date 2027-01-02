@@ -37,6 +37,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 
 import type { DirectAppOwnedTaskSummary } from "../orchestration-v2/ProjectionStore.ts";
 import migrate207 from "../persistence/Migrations/207_PmWorkPlans.ts";
+import { runMigrations } from "../persistence/Migrations.ts";
 import migrate107 from "../persistence/Migrations/107_PmOrchestration.ts";
 import migrate112 from "../persistence/Migrations/112_PmDispatchIdempotency.ts";
 import * as PmService from "./PmService.ts";
@@ -1164,4 +1165,174 @@ it.effect("keeps PM plan revisions atomic across retries, stale edits and change
     yield* sql`UPDATE orchestration_v2_projection_threads SET deleted_at='deleted'`;
     expect((yield* Effect.flip(pm.getWorkPlan(lookup))).reason).toBe("unavailable");
   }).pipe(Effect.provide(makeTestLayer())),
+);
+
+it.effect(
+  "links local runs to the current work package and preserves comparisons across revisions and retries",
+  () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const pm = yield* PmService.PmService;
+      yield* runMigrations({ toMigrationInclusive: 207 });
+      yield* sql`
+      INSERT INTO orchestration_v2_projection_threads (
+        thread_id, project_id, title, default_provider, runtime_mode, interaction_mode,
+        created_at, updated_at, payload_json
+      ) VALUES (
+        ${pmThreadId}, 'project', 'PM', 'codex', 'agent', 'interactive',
+        '2027-01-01T00:00:00Z','2027-01-01T00:00:00Z','{}'
+      )
+    `;
+      yield* pm.setThreadRole({ threadId: pmThreadId, role: "pm" });
+      const entry = {
+        wpId: null,
+        key: "WP1",
+        title: "Ship",
+        path: [],
+        requirement: "Release",
+        specification: "Sign",
+        dependencies: [],
+        issues: [],
+        stage: "implementing",
+        waiting: null,
+        withdrawn: false,
+      } as const;
+      const input = {
+        pmThreadId,
+        planId: null,
+        expectedRevision: 0,
+        title: "Delivery",
+        commandId: CommandId.make("create"),
+        packages: [entry],
+      };
+      const plan = yield* pm.saveWorkPlan(input);
+      // Revision 207 snapshots have no plannedMinutes field.
+      yield* sql`UPDATE pm_work_plan_revisions
+        SET snapshot_json = json_remove(snapshot_json, '$.packages[0].plannedMinutes')
+        WHERE plan_id = ${plan.planId}`;
+      for (const [id, start, end] of [
+        ["a", "00:00", "00:20"],
+        ["b", "00:10", "00:30"],
+      ] as const) {
+        yield* sql`
+        INSERT INTO agent_worklog_entries
+          (id,source,source_key,environment_id,provider,agent_key,run_id,thread_title,thread_role,status,started_at,ended_at,created_at,updated_at)
+        VALUES (${id},'t3_run',${"t3_run:" + id},'legacy','codex','agent',${id},'Ship','worker','completed',
+          ${"2027-01-02T" + start + ":00Z"},${"2027-01-02T" + end + ":00Z"},'2027-01-02T00:00:00Z','2027-01-02T00:30:00Z')
+      `;
+      }
+      yield* runMigrations();
+      yield* runMigrations();
+      const runId = RunId.make("a");
+      const read = { environmentId: envLocal, runIds: [runId], includeChoices: true };
+      const peer = EnvironmentId.make("peer");
+      expect((yield* Effect.flip(pm.readWorklog({ ...read, environmentId: peer }))).reason).toBe(
+        "unavailable",
+      );
+      const initial = yield* pm.readWorklog(read);
+      expect(initial.runs[0]?.wp).toBeNull();
+      const target = initial.choices[0]!;
+      yield* pm.setThreadRole({ threadId: otherPmThreadId, role: "pm" });
+      yield* sql`INSERT INTO orchestration_v2_projection_threads (
+      thread_id, project_id, title, default_provider, runtime_mode, interaction_mode,
+      created_at, updated_at, payload_json
+    ) VALUES (${otherPmThreadId},'other','Second PM','codex','agent','interactive',
+      '2027-01-01T00:00:00Z','2027-01-01T00:00:00Z','{}')`;
+      yield* pm.saveWorkPlan({ ...input, pmThreadId: otherPmThreadId });
+      const alternatives = yield* pm.readWorklog(read);
+      expect(alternatives.choices.map((c) => c.pmTitle).sort()).toEqual(["PM", "Second PM"]);
+      const other = alternatives.choices.find((c) => c.pmThreadId === otherPmThreadId)!;
+      const link = { environmentId: envLocal, runId, target, expectedVersion: 0, unlink: false };
+      expect((yield* Effect.flip(pm.linkWorklog({ ...link, environmentId: peer }))).reason).toBe(
+        "unavailable",
+      );
+      yield* Effect.flip(pm.linkWorklog({ ...link, runId: RunId.make("unknown") }));
+      yield* pm.linkWorklog(link);
+      yield* pm.linkWorklog(link);
+      expect((yield* pm.readWorklog(read)).runs[0]?.wp).toMatchObject({ plannedMinutes: null });
+      const revise = (expectedRevision: number, minutes?: number | null) =>
+        pm.saveWorkPlan({
+          ...input,
+          planId: plan.planId,
+          expectedRevision,
+          commandId: CommandId.make("edit-" + expectedRevision),
+          packages: [
+            {
+              ...entry,
+              wpId: target.wpId,
+              ...(minutes === undefined ? {} : { plannedMinutes: minutes }),
+            },
+          ],
+        });
+      yield* revise(1, 45);
+      yield* revise(2);
+      const second = { ...link, runId: RunId.make("b") };
+      yield* Effect.flip(pm.linkWorklog(second));
+      yield* pm.linkWorklog({ ...second, target: { ...target, revision: 3 } });
+      const result = yield* pm.readWorklog({ ...read, includeChoices: false });
+      expect(result.choices).toEqual([]);
+      expect(result.runs[0]?.wp).toMatchObject({
+        plannedMinutes: 45,
+        actualMs: 1_800_000,
+        differenceMs: -900_000,
+      });
+      yield* revise(3, null);
+      expect((yield* pm.readWorklog(read)).runs[0]?.wp).toMatchObject({ plannedMinutes: null });
+      yield* pm.saveWorkPlan({
+        ...input,
+        planId: plan.planId,
+        expectedRevision: 4,
+        commandId: CommandId.make("withdraw"),
+        packages: [{ ...entry, wpId: target.wpId, withdrawn: true, plannedMinutes: 60 }],
+      });
+      const withdrawn = yield* pm.readWorklog(read);
+      expect(withdrawn.choices).toEqual([other]);
+      expect(withdrawn.runs[0]?.wp).toEqual({ ...target, revision: 5, withdrawn: true });
+      const latest = { ...link, target: { ...target, revision: 5 } };
+      const unlink = { ...latest, expectedVersion: 1, unlink: true };
+      yield* pm.linkWorklog(unlink);
+      yield* pm.linkWorklog(unlink);
+      yield* Effect.flip(pm.linkWorklog(latest));
+      expect((yield* pm.readWorklog(read)).runs[0]).toEqual({ runId, version: 2, wp: null });
+      yield* Effect.flip(pm.linkWorklog({ ...latest, expectedVersion: 2 }));
+      yield* pm.linkWorklog({ ...link, target: other, expectedVersion: 2 });
+      expect((yield* pm.readWorklog(read)).runs[0]?.wp).toMatchObject({
+        pmThreadId: otherPmThreadId,
+        actualMs: 1_200_000,
+      });
+      const release = { ...link, expectedVersion: 3, target: null, unlink: true };
+      yield* Effect.flip(pm.linkWorklog(release));
+      yield* pm.setThreadRole({ threadId: otherPmThreadId, role: "standard" });
+      expect(yield* pm.readWorklog(read)).toEqual({ choices: [], runs: [] });
+      yield* Effect.flip(pm.linkWorklog(release));
+      yield* Effect.flip(
+        pm.linkWorklog({ ...link, target: other, expectedVersion: 3, unlink: true }),
+      );
+      yield* pm.setThreadRole({ threadId: otherPmThreadId, role: "pm" });
+      yield* sql`UPDATE orchestration_v2_projection_threads SET deleted_at='deleted'
+        WHERE thread_id=${otherPmThreadId}`;
+      expect(yield* pm.readWorklog(read)).toEqual({
+        choices: [],
+        runs: [{ runId, version: 3, wp: "ownerDeleted" }],
+      });
+      yield* Effect.flip(pm.linkWorklog({ ...release, environmentId: peer }));
+      yield* Effect.flip(pm.linkWorklog({ ...release, expectedVersion: 1 }));
+      yield* Effect.flip(pm.linkWorklog({ ...release, unlink: false }));
+      yield* Effect.flip(pm.linkWorklog({ ...release, target: other }));
+      yield* sql`UPDATE orchestration_v2_projection_threads SET deleted_at=NULL
+        WHERE thread_id=${otherPmThreadId}`;
+      yield* Effect.flip(pm.linkWorklog(release));
+      yield* sql`UPDATE orchestration_v2_projection_threads SET deleted_at='deleted'
+        WHERE thread_id=${otherPmThreadId}`;
+      yield* pm.linkWorklog(release);
+      yield* pm.linkWorklog(release);
+      expect((yield* pm.readWorklog(read)).runs).toEqual([{ runId, version: 4, wp: null }]);
+      yield* revise(5, 20);
+      yield* pm.linkWorklog({ ...link, target: { ...target, revision: 6 }, expectedVersion: 4 });
+      yield* Effect.flip(pm.linkWorklog(release));
+      expect((yield* pm.readWorklog(read)).runs[0]).toMatchObject({
+        version: 5,
+        wp: { pmThreadId, plannedMinutes: 20, actualMs: 1_800_000 },
+      });
+    }).pipe(Effect.provide(makeTestLayer({ localEnvironmentId: envLocal }))),
 );

@@ -4071,6 +4071,8 @@ const layerWsRpc = (
             ),
           [WS_METHODS.agentSessionsImportSelected]: (input) =>
             unifiedImportService.importSelected(input),
+          [WS_METHODS.pmReadWorklog]: (input) => pmService.readWorklog(input),
+          [WS_METHODS.pmLinkWorklog]: (input) => pmService.linkWorklog(input),
           [WS_METHODS.worklogQuery]: (input) => worklogService.queryWorklog(input),
           [WS_METHODS.worklogGetStats]: (input) => worklogService.getStats(input),
           [WS_METHODS.worklogBackfill]: (input) =>
