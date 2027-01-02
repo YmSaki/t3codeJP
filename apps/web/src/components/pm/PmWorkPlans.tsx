@@ -21,6 +21,8 @@ import { PmWorkPlanReservations } from "./PmWorkPlanReservations";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 
+import { PmPlanReferences } from "./PmReferences";
+
 const isPlanInput = Schema.is(PmSaveWorkPlanInput);
 const isPlanError = Schema.is(PmWorkPlanError);
 const isEstimate = Schema.is(Schema.NullOr(PlannedMinutes));
@@ -167,41 +169,40 @@ export function PmWorkPlans({
                 />
               ) : null}
               {plan.packages.map((wp) => (
-                <details key={wp.wpId} className="border-t border-border pt-2 wrap-anywhere">
-                  <summary className="cursor-pointer">
-                    {wp.path.length ? (
-                      <span className="text-muted-foreground">{wp.path.join(" / ")} / </span>
-                    ) : null}
-                    <strong>{wp.key}</strong> {wp.title}
-                    <span className="mt-1 block text-muted-foreground">
-                      {[
-                        wp.withdrawn ? gt`Withdrawn` : m(stages[wp.stage]),
-                        wp.issues.join(", "),
-                        wp.waiting,
-                      ]
-                        .filter(Boolean)
-                        .join(" · ")}
-                    </span>
-                  </summary>
-                  <div className="mt-2 grid gap-1 whitespace-pre-wrap">
-                    <p>
-                      {gt`Requirement`} · {wp.requirement}
-                    </p>
-                    {estimates ? (
+                <div key={wp.wpId} className="border-t border-border pt-2 wrap-anywhere">
+                  <details>
+                    <summary className="cursor-pointer">
+                      {wp.path.length ? (
+                        <span className="text-muted-foreground">{wp.path.join(" / ")} / </span>
+                      ) : null}
+                      <strong>{wp.key}</strong> {wp.title}
+                      <span className="mt-1 block text-muted-foreground">
+                        {[wp.withdrawn ? gt`Withdrawn` : m(stages[wp.stage]), wp.waiting]
+                          .filter(Boolean)
+                          .join(" · ")}
+                      </span>
+                    </summary>
+                    <div className="mt-2 grid gap-1 whitespace-pre-wrap">
                       <p>
-                        {gt`Planned minutes`} · {wp.plannedMinutes ?? gt`Not estimated`}
+                        {gt`Requirement`} · {wp.requirement}
                       </p>
-                    ) : null}
-                    <p>
-                      {gt`Specification`} · {wp.specification}
-                    </p>
-                    {wp.dependencies.length ? (
+                      {estimates ? (
+                        <p>
+                          {gt`Planned minutes`} · {wp.plannedMinutes ?? gt`Not estimated`}
+                        </p>
+                      ) : null}
                       <p>
-                        {gt`Depends on`} · {wp.dependencies.join(", ")}
+                        {gt`Specification`} · {wp.specification}
                       </p>
-                    ) : null}
-                  </div>
-                </details>
+                      {wp.dependencies.length ? (
+                        <p>
+                          {gt`Depends on`} · {wp.dependencies.join(", ")}
+                        </p>
+                      ) : null}
+                    </div>
+                  </details>
+                  <PmPlanReferences values={wp.issues} />
+                </div>
               ))}
             </>
           ) : null}
@@ -365,9 +366,9 @@ function PlanEditor({
                 />
               </label>
               <label>
-                {gt`Issues`}
+                {gt`Issues and pull requests`}
                 <Input
-                  placeholder="#156, #157"
+                  placeholder={gt`Full URLs or plain references`}
                   name={"issues" + i}
                   defaultValue={wp?.issues.join(", ")}
                 />

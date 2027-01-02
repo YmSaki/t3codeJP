@@ -28,11 +28,21 @@ export function useLinkedThreadReach(
   environmentId: EnvironmentId,
   subagents: ReadonlyArray<Pick<OrchestrationV2Subagent, "childThreadId" | "remoteChild">>,
 ) {
-  // Only subscribe to environment presentations when a remote child exists so host churn elsewhere
-  // does not re-render local subagent rows or sheets.
-  const hasRemote = subagents.some(
-    (subagent) => subagent.childThreadId === null && subagent.remoteChild !== undefined,
+  return useRemoteThreadReach(
+    environmentId,
+    subagents.flatMap((subagent) =>
+      subagent.childThreadId === null && subagent.remoteChild !== undefined
+        ? [subagent.remoteChild.environmentId]
+        : [],
+    ),
   );
+}
+
+export function useRemoteThreadReach(
+  environmentId: EnvironmentId,
+  targets: readonly EnvironmentId[],
+) {
+  const hasRemote = targets.length > 0;
   const presentationById = useAtomValue(
     hasRemote ? environmentPresentations.presentationsAtom : NO_PRESENTATIONS_ATOM,
   );
@@ -40,15 +50,7 @@ export function useLinkedThreadReach(
     const own = presentationById.get(id);
     return own && { connected: own.connection.phase === "connected" };
   };
-  const remote = hasRemote
-    ? subagents.flatMap((subagent) =>
-        subagent.childThreadId === null &&
-        subagent.remoteChild !== undefined &&
-        ownConnection(subagent.remoteChild.environmentId)?.connected !== true
-          ? [subagent.remoteChild.environmentId]
-          : [],
-      )
-    : [];
+  const remote = targets.filter((id) => !ownConnection(id)?.connected);
   const links = useLinkedEnvironments(remote.length > 0 ? environmentId : null, remote);
   return { ownConnection, isLinked: (id: EnvironmentId) => links.has(id) };
 }

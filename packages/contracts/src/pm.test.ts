@@ -8,6 +8,7 @@ import {
   PmDispatchBatchResult,
   PmDispatchRejectedError,
   PmKillSwitchActiveError,
+  PmWorkPackage,
   PmWorkerPolicy,
   ThreadRole,
   WorkerContextBrief,
@@ -161,6 +162,18 @@ describe("PmBoardSnapshot", () => {
       decodeSnapshot({ ...snapshot, workers: [{ ...snapshot.workers[0], status: "idle" }] }),
     ).toThrow();
   });
+});
+
+it("allows long issue and pull request links within the existing work package budget", () => {
+  const valid = Schema.is(PmWorkPackage.fields.issues);
+  const url = "https://gitlab.com/team/project/-/merge_requests/7#";
+  const long = url.padEnd(4096, "a");
+  expect(valid([long, long])).toBe(true);
+  expect(valid([long, long, "#7"])).toBe(false);
+  expect(valid([long + "a"])).toBe(false);
+  expect(valid(Array.from({ length: 64 }, () => "#7".padEnd(128, "0")))).toBe(true);
+  expect(valid(Array.from({ length: 65 }, () => "#7"))).toBe(false);
+  expect(valid(["#7,#8"])).toBe(false);
 });
 
 describe("PM errors", () => {

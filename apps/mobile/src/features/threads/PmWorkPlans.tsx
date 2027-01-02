@@ -12,6 +12,8 @@ import { useEnvironmentQuery } from "../../state/query";
 
 import { useEnvironmentServerConfig } from "../../state/entities";
 
+import { PmPlanReferences } from "./PmReferences";
+
 const stages = {
   unstarted: msg("Not started"),
   preparing: msg("Preparing"),
@@ -110,14 +112,11 @@ export function PmWorkPlans({
                 {[...wp.path, wp.key + " " + wp.title].join(" / ")}
               </Text>
               <Text className="text-sm text-foreground">
-                {[
-                  wp.withdrawn ? gt`Withdrawn` : m(stages[wp.stage]),
-                  wp.issues.join(", "),
-                  wp.waiting,
-                ]
+                {[wp.withdrawn ? gt`Withdrawn` : m(stages[wp.stage]), wp.waiting]
                   .filter(Boolean)
                   .join(" · ")}
               </Text>
+              <PmPlanReferences values={wp.issues} />
               <Text className="text-xs text-muted-foreground">
                 {gt`Requirement`} · {wp.requirement}
               </Text>

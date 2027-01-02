@@ -7,12 +7,17 @@ import type {
   PmWorkerPolicy,
   ThreadRole,
 } from "@t3tools/contracts/pm";
+import { threadIssueKeysEqual } from "@t3tools/contracts/issue";
+import { visibleThreadPullRequests } from "@t3tools/shared/threadPullRequests";
 import { WS_METHODS } from "@t3tools/contracts/rpc";
 import * as Effect from "effect/Effect";
 import * as Atom from "effect/reactivity/Atom";
 import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
 
 import type { EnvironmentRegistry } from "../connection/registry.ts";
+import { sourceControlClients } from "../sourceControlClients.ts";
+import { threadPullRequestKeysEqual } from "../threadPullRequests.ts";
+import type { EnvironmentThreadShell } from "./models.ts";
 import { createEnvironmentRpcCommand, createEnvironmentRpcQueryAtomFamily } from "./runtime.ts";
 
 export function createPmBoardEnvironmentAtoms<R, E>(
@@ -125,6 +130,68 @@ export function createPmBoardEnvironmentAtoms<R, E>(
         refreshBoard(registry, environmentId, input.pmThreadId),
     }),
   };
+}
+
+// Pending questions only carry a thread ID, which can be reused by another environment.
+export function pmQuestionWorkers(workers: readonly PmBoardWorkerSummary[]) {
+  const byId = new Map<ThreadId, PmBoardWorkerSummary | null>();
+  for (const worker of workers) {
+    byId.set(worker.threadId, byId.has(worker.threadId) ? null : worker);
+  }
+  return byId;
+}
+
+function referenceUrl(value: string) {
+  if (!value.startsWith("https://")) return null;
+  try {
+    const url = new URL(value);
+    return url.username || url.password || url.port || url.href !== value ? null : url;
+  } catch {
+    return null;
+  }
+}
+
+// A plan can span repositories. Only a full URL names the host and repository on its own.
+export function pmPlanLink(value: string) {
+  const url = referenceUrl(value);
+  if (!url) return null;
+  const forge = sourceControlClients.findByPublicHost(url.hostname);
+  if (forge) {
+    return forge.parseIssueUrl?.(url, false) || forge.parseChangeRequestUrl(url) ? value : null;
+  }
+  // Some providers use a different public host for browser pages and repository keys.
+  const parsed = sourceControlClients.parseChangeRequestUrl(value);
+  return parsed && parsed.definition.publicHost === parsed.link.host ? value : null;
+}
+
+export function pmThreadLinks(
+  thread: Pick<EnvironmentThreadShell, "issues" | "pullRequests"> | null,
+) {
+  const urls = new Set<string>();
+  for (const issue of thread?.issues ?? []) {
+    const url = referenceUrl(issue.url);
+    if (!url || url.hostname !== issue.host.toLowerCase()) continue;
+    const tracker = sourceControlClients.find(issue.tracker);
+    const forge = sourceControlClients.findByPublicHost(url.hostname);
+    if (!tracker || (forge && forge.kind !== tracker.kind)) continue;
+    const parsed = tracker.parseIssueUrl?.(url, true);
+    if (parsed && threadIssueKeysEqual(issue, { ...parsed, tracker: issue.tracker })) {
+      urls.add(issue.url);
+    }
+  }
+  for (const pr of visibleThreadPullRequests(thread?.pullRequests ?? [])) {
+    const url = referenceUrl(pr.url);
+    if (!url) continue;
+    const forge = sourceControlClients.findByPublicHost(url.hostname);
+    const parsed = forge
+      ? forge.parseChangeRequestUrl(url)
+      : sourceControlClients.parseChangeRequestUrl(pr.url)?.link;
+    // Forgejo key normalization can take the authority from the URL on both sides.
+    if (parsed && parsed.host === pr.host.toLowerCase() && threadPullRequestKeysEqual(pr, parsed)) {
+      urls.add(pr.url);
+    }
+  }
+  return Array.from(urls);
 }
 
 export interface PmPolicyUpdateTarget {
