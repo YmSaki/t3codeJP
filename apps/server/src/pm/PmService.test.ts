@@ -19,6 +19,7 @@ import type {
 } from "@t3tools/contracts/orchestrationV2";
 import {
   type PmSaveWorkPlanInput,
+  PmWorkPlanError,
   PmDispatchError,
   type PmWorkerPolicy,
   type WorkerContextBrief,
@@ -1359,10 +1360,28 @@ it.effect(
     Effect.gen(function* () {
       const dir = yield* (yield* FileSystem.FileSystem).makeTempDirectoryScoped();
       const file = (yield* Path.Path).join(dir, "pm.sqlite");
-      const open = () => Effect.provide(makeTestLayer({ localEnvironmentId: envLocal }, file));
+      let preparations = 0;
+      const open = () =>
+        Effect.provide(
+          makeTestLayer(
+            {
+              localEnvironmentId: envLocal,
+              preparation: {
+                destination: (branch) => "/trees/" + branch,
+                create: () =>
+                  Effect.sync(() => {
+                    preparations++;
+                  }).pipe(Effect.andThen(Effect.fail(new PmWorkPlanError({ reason: "storage" })))),
+              },
+            },
+            file,
+          ),
+        );
       const { plan, input, first } = yield* Effect.gen(function* () {
         const sql = yield* SqlClient.SqlClient;
         const pm = yield* PmService.PmService;
+        yield* sql`PRAGMA journal_mode = WAL`;
+        yield* sql`PRAGMA synchronous = NORMAL`;
         yield* runMigrations({ toMigrationInclusive: 208 });
         yield* sql`INSERT INTO projection_projects (project_id,title,workspace_root,scripts_json,created_at,updated_at)
        VALUES (${projWeb},'Project','/project','[]','2027-01-01T00:00:00Z','2027-01-01T00:00:00Z')`;
@@ -1491,6 +1510,42 @@ it.effect(
             }),
           )).reason,
         ).toBe("invalid");
+        const prepare = {
+          ...other,
+          commandId: CommandId.make("interrupted"),
+          projectId: projWeb,
+          expectedVersion: 1,
+          baseCommit: "b".repeat(40),
+        };
+        yield* Effect.flip(pm.prepareReservation(prepare));
+        expect(preparations).toBe(1);
+      }).pipe(open());
+      yield* Effect.gen(function* () {
+        const pm = yield* PmService.PmService;
+        const prepare = {
+          ...input,
+          wpId: plan.packages[1]!.wpId,
+          commandId: CommandId.make("interrupted"),
+          projectId: projWeb,
+          expectedVersion: 1,
+          baseCommit: "b".repeat(40),
+        };
+        const frozen = yield* pm.prepareReservation(prepare);
+        expect(frozen.target?.preparation).toEqual({
+          baseCommit: prepare.baseCommit,
+          worktreePath: null,
+        });
+        yield* Effect.flip(
+          pm.prepareReservation({ ...prepare, commandId: CommandId.make("again-after-restart") }),
+        );
+        yield* Effect.flip(
+          pm.changeReservation({
+            ...prepare,
+            commandId: CommandId.make("release-after-restart"),
+            action: "release",
+          }),
+        );
+        expect(preparations).toBe(1);
         yield* pm.setThreadRole({ threadId: pmThreadId, role: "standard" });
         yield* Effect.flip(pm.readReservations(input));
         yield* Effect.flip(pm.changeReservation(input));

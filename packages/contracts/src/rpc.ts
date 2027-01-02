@@ -592,6 +592,7 @@ import {
 import {
   PmReadReservations,
   PmChangeReservation,
+  PmPrepareReservation,
   PmWorkReservation,
   PmGetWorkPlanInput,
   PmWorkPlanSummary,
@@ -990,6 +991,7 @@ export const WS_METHODS = {
   kanbanMoveCard: "kanban.moveCard",
   pmReadReservations: "pm.readReservations",
   pmChangeReservation: "pm.changeReservation",
+  pmPrepareReservation: "pm.prepareReservation",
   pmListWorkPlans: "pm.listWorkPlans",
   pmGetWorkPlan: "pm.getWorkPlan",
   pmSaveWorkPlan: "pm.saveWorkPlan",
@@ -3363,6 +3365,11 @@ const WsPmReadReservationsRpc = Rpc.make(WS_METHODS.pmReadReservations, {
   success: Schema.Array(PmWorkReservation),
   error: workPlanError,
 });
+const WsPmPrepareReservationRpc = Rpc.make(WS_METHODS.pmPrepareReservation, {
+  payload: PmPrepareReservation,
+  success: PmWorkReservation,
+  error: workPlanError,
+});
 const WsPmChangeReservationRpc = Rpc.make(WS_METHODS.pmChangeReservation, {
   payload: PmChangeReservation,
   success: PmWorkReservation,
@@ -4093,6 +4100,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsKanbanMoveCardRpc,
   WsPmReadReservationsRpc,
   WsPmChangeReservationRpc,
+  WsPmPrepareReservationRpc,
   WsPmListWorkPlansRpc,
   WsPmGetWorkPlanRpc,
   WsPmSaveWorkPlanRpc,

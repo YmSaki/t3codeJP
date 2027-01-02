@@ -6142,6 +6142,7 @@
   "849781861426939f": "Could not load reservations.",
   "34bac1f89cf0e5cc": "Work package reservations",
   "358739f8d6a48ec7": "Reserved parent",
+  "b072efe71dae5f79": "Preparation unconfirmed. This reservation is locked.",
   "2511766c65226760": "Preparing",
   "90c3277e2322e7e6": "Implementing",
   "96d6e664ee9ed6b3": "PR open",

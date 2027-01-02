@@ -10,6 +10,7 @@ import {
 } from "@t3tools/contracts/baseSchemas";
 import {
   type PmChangeReservation,
+  type PmPrepareReservation,
   type PmWorkReservation,
   type PmSaveWorkPlanInput,
   type PmWorkPlan,
@@ -63,6 +64,7 @@ import * as Stream from "effect/Stream";
 import type { DirectAppOwnedTasks } from "../orchestration-v2/ProjectionStore.ts";
 import { boardDelegatedTasks, stoppableDelegatedTaskIds } from "./pmBoardDelegations.core.ts";
 import * as PmStore from "./PmStore.ts";
+import * as PmWorkPlanStore from "./PmWorkPlanStore.ts";
 
 export type PmServiceError = PmStore.PmStoreError | PmThreadNotFoundError | PmDispatchError;
 
@@ -139,7 +141,20 @@ export type PmDelegatedTaskCanceller = (input: {
   PmDispatchError
 >;
 
+type NewPreparation = Extract<
+  Effect.Success<ReturnType<PmStore.PmStore["Service"]["claimPreparation"]>>,
+  { replay: false }
+>;
+
 export interface PmServiceOptions {
+  readonly preparation?: {
+    readonly destination: (branch: string) => string;
+    readonly create: (
+      input: PmPrepareReservation,
+      claim: NewPreparation,
+      check: Effect.Effect<void, PmWorkPlanError>,
+    ) => Effect.Effect<void, PmWorkPlanError>;
+  };
   readonly localEnvironmentId?: EnvironmentId | undefined;
   readonly launchWorker?: PmWorkerLauncher | undefined;
   readonly stopWorker?: PmWorkerStopper | undefined;
@@ -170,6 +185,9 @@ export class PmService extends Context.Service<
   PmService,
   {
     readonly readReservations: PmStore.PmStore["Service"]["readReservations"];
+    readonly prepareReservation: (
+      input: PmPrepareReservation,
+    ) => Effect.Effect<PmWorkReservation, PmWorkPlanError>;
     readonly changeReservation: (
       input: PmChangeReservation,
     ) => Effect.Effect<PmWorkReservation, PmWorkPlanError>;
@@ -759,6 +777,35 @@ export const make = Effect.fn("PmService.make")(function* (serviceOptions?: PmSe
     return yield* store.changeReservation(input, hash, ThreadId.make(yield* randomUuidV4));
   });
 
+  const prepareReservation = Effect.fn("PmService.prepareReservation")(function* (
+    input: PmPrepareReservation,
+  ) {
+    const preparation = serviceOptions?.preparation;
+    if (input.environmentId !== serviceOptions?.localEnvironmentId || !preparation)
+      return yield* new PmWorkPlanError({ reason: "unavailable" });
+    const check = Effect.gen(function* () {
+      const disabled = yield* store.getGlobalKillSwitch.pipe(
+        Effect.mapError(PmWorkPlanStore.failure),
+      );
+      if (disabled) return yield* new PmWorkPlanError({ reason: "unavailable" });
+    });
+    yield* check;
+    const hash = NodeCrypto.createHash("sha256").update(stableStringify(input)).digest("hex");
+    const claim = yield* store.claimPreparation(
+      input,
+      hash,
+      CommandId.make(yield* randomUuidV4),
+      preparation.destination,
+    );
+    if (claim.replay) return claim.reservation;
+    const current = Effect.andThen(check, store.checkPreparation(input, claim.launchId));
+    yield* preparation.create(input, claim, current);
+    const reservation = (yield* readReservations(input)).find((row) => row.wpId === input.wpId);
+    if (!reservation?.target?.preparation?.worktreePath)
+      return yield* new PmWorkPlanError({ reason: "unavailable" });
+    return reservation;
+  });
+
   const readWorklog: PmService["Service"]["readWorklog"] = Effect.fn("PmService.readWorklog")(
     function* (input) {
       if (input.environmentId !== serviceOptions?.localEnvironmentId)
@@ -777,6 +824,7 @@ export const make = Effect.fn("PmService.make")(function* (serviceOptions?: PmSe
   return PmService.of({
     readReservations,
     changeReservation,
+    prepareReservation,
     listWorkPlans: store.listWorkPlans,
     getWorkPlan: store.getWorkPlan,
     saveWorkPlan,

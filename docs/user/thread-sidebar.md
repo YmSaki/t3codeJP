@@ -21,7 +21,19 @@ thread ID and a branch name for a new worktree in the PM's project. A reservatio
 doesn't create the thread, branch or files, or start an agent. If a reply is lost,
 check the list before retrying. You can release an unused reservation. A recorded
 launch or a linked run whose end cannot be confirmed blocks the change. Mobile
-shows existing reservations.
+shows existing reservations and preparation status.
+
+To prepare a reserved package, enter the full SHA of a commit already in the
+project's local Git repository. Select **Create worktree and thread**. You need
+permission to operate threads and write to source control. The server checks out
+a new branch at that commit and creates an empty thread with the PM's model and
+modes. It skips setup scripts and leaves the agent idle. Select **Open
+implementation thread** to continue.
+
+Once the server accepts preparation, the reservation is locked. If preparation
+remains unconfirmed after a disconnect or restart, check the existing branch
+and worktree before taking any further action. The server never retries creation
+automatically or deletes a partial checkout.
 
 For a delegated task on the same environment, open **PM Board → Delegated tasks**
 to see the latest blocking question. The delegator can answer settled questions

@@ -129,6 +129,7 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.webPushUnsubscribe]: AuthSettingsWriteScope,
   [WS_METHODS.metaProjectsMutate]: AuthOrchestrationOperateScope,
   [WS_METHODS.pmChangeReservation]: AuthOrchestrationOperateScope,
+  [WS_METHODS.pmPrepareReservation]: AuthOrchestrationOperateScope,
   [WS_METHODS.pmSaveWorkPlan]: AuthOrchestrationOperateScope,
   [WS_METHODS.pmSetRole]: AuthOrchestrationOperateScope,
   [WS_METHODS.pmSetKillSwitch]: AuthOrchestrationOperateScope,
@@ -179,6 +180,8 @@ export function clientRpcRequiredScopes(
     if (payload.mode === "worktree" && payload.threadId !== undefined)
       return [AuthSourceControlWriteScope, AuthOrchestrationOperateScope];
   }
+  if (method === WS_METHODS.pmPrepareReservation)
+    return [AuthOrchestrationOperateScope, AuthSourceControlWriteScope];
   if (method === WS_METHODS.gitRunStackedAction && input !== undefined) {
     const payload = decodeStackedAction(input);
     if (

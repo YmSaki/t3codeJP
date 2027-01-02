@@ -58,6 +58,19 @@ export function createPmBoardEnvironmentAtoms<R, E>(
 
   return {
     reservations,
+    prepareReservation: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:pm:prepare-reservation",
+      tag: WS_METHODS.pmPrepareReservation,
+      onSuccess: ({ environmentId, input }, registry) =>
+        Effect.sync(() => {
+          registry.refresh(
+            reservations({
+              environmentId,
+              input: { environmentId, pmThreadId: input.pmThreadId, planId: input.planId },
+            }),
+          );
+        }),
+    }),
     changeReservation: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:pm:change-reservation",
       tag: WS_METHODS.pmChangeReservation,

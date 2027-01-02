@@ -147,6 +147,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, SecretStorePlatfor
             projectWorktreeCleanup: true,
             worktreesDirectory: true,
             threadAutoSettlementScope: true,
+            pmPrepareReservation: true,
           });
         }
       }),

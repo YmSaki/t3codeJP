@@ -1115,6 +1115,7 @@ const layerWebPush = WebPushService.layer.pipe(
   Layer.provide(WebPushStore.layer.pipe(Layer.provide(layerSecretStore))),
 );
 const layerPm = PmRuntimeWiring.layer.pipe(
+  Layer.provide(GitVcsDriver.layer),
   Layer.provide(layerPmStore),
   Layer.provide(layerMetaProject),
   Layer.provide(layerRemoteDelegation),

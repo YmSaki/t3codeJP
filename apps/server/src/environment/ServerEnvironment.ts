@@ -275,6 +275,7 @@ export const make = Effect.gen(function* () {
       threadForceStop: true,
       agentProfileLaunch: true,
       pmWorkReservations: true,
+      pmPrepareReservation: true,
       pmWorkPlans: true,
       pmBoardDelegatedTasks: true,
       hostPressure: true,

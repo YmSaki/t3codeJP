@@ -150,6 +150,7 @@ export const ExecutionEnvironmentCapabilities = Schema.Struct({
   threadForceStop: Schema.optionalKey(Schema.Boolean),
   agentProfileLaunch: Schema.optionalKey(Schema.Boolean),
   pmWorkReservations: Schema.optionalKey(Schema.Boolean),
+  pmPrepareReservation: Schema.optionalKey(Schema.Boolean),
   pmWorkPlans: Schema.optionalKey(Schema.Boolean),
   /** `pm.getBoard` lists direct delegated tasks and `pm.stopAllWorkers` honors `includeDelegatedTasks`. */
   pmBoardDelegatedTasks: Schema.optionalKey(Schema.Boolean),
