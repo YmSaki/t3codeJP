@@ -69,6 +69,15 @@ import {
 } from "./remoteQuestion.ts";
 import * as PeerLinks from "./PeerLinks.ts";
 
+const missingWorktreeBase =
+  /^Invalid parameters for tool 't3_thread_launch': Missing key\s+at \["workspaceStrategy"\]\["baseRef"\]$/;
+
+export const worktreeBaseRequired = new OrchestratorMcpFailure({
+  code: "invalid_request",
+  message:
+    "The linked environment requires an explicit baseRef for worktrees. Update the linked environment and keep worktree isolation when retrying the delegation.",
+});
+
 /** How long one follow of a remote task waits on its thread there before checking again. */
 const FOLLOW_WAIT_MS = 10 * 60 * 1_000;
 const PENDING_WAIT_MS = 15 * 1_000;
@@ -420,13 +429,8 @@ const make = Effect.gen(function* () {
             (error) =>
               input.isolation === "worktree" &&
               error.code === "invalid_request" &&
-              error.message.includes("baseRef"),
-            () =>
-              new OrchestratorMcpFailure({
-                code: "invalid_request",
-                message:
-                  'This linked environment does not yet support isolation "worktree" on delegate_task. Update the peer, omit isolation, or use t3_thread_launch with environmentId and an explicit workspaceStrategy.baseRef.',
-              }),
+              missingWorktreeBase.test(error.message),
+            () => worktreeBaseRequired,
           ),
         );
       const link = yield* links.get(target.environmentId).pipe(

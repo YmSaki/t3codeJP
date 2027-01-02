@@ -338,9 +338,11 @@ export const makePmRuntimeOptions = (deps: PmRuntimeDeps): PmService.PmServiceOp
           dispatchError(
             cause,
             request.clientKey,
-            cause.code === "model_unavailable"
-              ? `Model ${model ?? pm.modelSelection.model} is not available on provider ${request.providerInstanceId ?? pm.modelSelection.instanceId} in project ${request.projectId} in ${request.environmentId}. orchestrator_capabilities with environmentId ${request.environmentId} lists its models.`
-              : undefined,
+            cause === RemoteDelegation.worktreeBaseRequired
+              ? RemoteDelegation.worktreeBaseRequired.message
+              : cause.code === "model_unavailable"
+                ? `Model ${model ?? pm.modelSelection.model} is not available on provider ${request.providerInstanceId ?? pm.modelSelection.instanceId} in project ${request.projectId} in ${request.environmentId}. orchestrator_capabilities with environmentId ${request.environmentId} lists its models.`
+                : undefined,
           ),
         ),
       );
