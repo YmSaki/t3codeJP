@@ -3,6 +3,7 @@ import * as Schema from "effect/Schema";
 import {
   CommandId,
   EnvironmentId,
+  GitRefName,
   IsoDateTime,
   NodeId,
   NonNegativeInt,
@@ -135,6 +136,9 @@ export const PmDispatchBatchItem = Schema.Struct({
   providerInstanceId: Schema.optional(ProviderInstanceId),
   model: Schema.optional(TrimmedNonEmptyString),
   runtimeMode: Schema.optional(RuntimeMode),
+  baseRef: Schema.optional(GitRefName).annotate({
+    description: "Linked worktree only. Pin a branch or commit available in the target project.",
+  }),
   useWorktree: Schema.optional(Schema.Boolean),
 });
 export type PmDispatchBatchItem = typeof PmDispatchBatchItem.Type;

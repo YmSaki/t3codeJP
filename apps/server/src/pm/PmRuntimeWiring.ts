@@ -33,6 +33,7 @@ import * as ThreadLaunch from "../orchestration-v2/ThreadLaunchService.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
 import { ProjectToolkit } from "../mcp/toolkits/project/tools.ts";
 import * as PeerForwarding from "../peer/PeerForwarding.ts";
+import { unsupportedDelegationBase } from "../peer/PeerMcpClient.ts";
 import * as RemoteDelegation from "../peer/RemoteDelegation.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
@@ -331,6 +332,7 @@ export const makePmRuntimeOptions = (deps: PmRuntimeDeps): PmService.PmServiceOp
         },
         ...(request.runtimeMode === undefined ? {} : { runtimeMode: request.runtimeMode }),
         ...(request.useWorktree ? { isolation: "worktree" } : {}),
+        ...(request.baseRef === undefined ? {} : { baseRef: request.baseRef }),
         mode: "async",
       })
       .pipe(
@@ -338,8 +340,8 @@ export const makePmRuntimeOptions = (deps: PmRuntimeDeps): PmService.PmServiceOp
           dispatchError(
             cause,
             request.clientKey,
-            cause === RemoteDelegation.worktreeBaseRequired
-              ? RemoteDelegation.worktreeBaseRequired.message
+            cause === RemoteDelegation.worktreeBaseRequired || cause === unsupportedDelegationBase
+              ? cause.message
               : cause.code === "model_unavailable"
                 ? `Model ${model ?? pm.modelSelection.model} is not available on provider ${request.providerInstanceId ?? pm.modelSelection.instanceId} in project ${request.projectId} in ${request.environmentId}. orchestrator_capabilities with environmentId ${request.environmentId} lists its models.`
                 : undefined,
@@ -357,8 +359,16 @@ export const makePmRuntimeOptions = (deps: PmRuntimeDeps): PmService.PmServiceOp
     return { workerThreadId, status: "running" } as const;
   });
 
-  const launchWorker: PmService.PmWorkerLauncher = (request) =>
-    request.environmentId === deps.hereEnvironmentId ? launchLocal(request) : launchRemote(request);
+  const launchWorker: PmService.PmWorkerLauncher = (request) => {
+    const local = request.environmentId === deps.hereEnvironmentId;
+    if (request.baseRef !== undefined && (local || !request.useWorktree)) {
+      return failWith(
+        "baseRef requires a linked environment and worktree isolation.",
+        request.clientKey,
+      );
+    }
+    return local ? launchLocal(request) : launchRemote(request);
+  };
 
   const stopLocal = Effect.fn("PmRuntimeWiring.stopLocal")(function* (
     input: PmService.PmWorkerStopRequest,

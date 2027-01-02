@@ -190,6 +190,10 @@ const ThreadLaunchWorkspaceStrategy = Schema.Union([
     branch: Schema.optional(GitRefName),
   }),
   Schema.Struct({
+    type: Schema.Literal("delegated_worktree"),
+    baseRef: GitRefName,
+  }),
+  Schema.Struct({
     type: Schema.Literal("worktree"),
     baseRef: Schema.optional(GitRefName),
     branch: Schema.optional(GitRefName),

@@ -492,6 +492,34 @@ const launchesThread = McpToolAccess.startsThreads(
             input.workspaceStrategy.worktreePath,
           ),
         };
+      } else if (input.workspaceStrategy?.type === "delegated_worktree") {
+        if (linkOrigin === undefined || input.delegatedFrom === undefined) {
+          return yield* new OrchestratorMcpFailure({
+            code: "invalid_request",
+            message: "A pinned delegation requires a linked caller and its parent thread.",
+          });
+        }
+        const revision = input.workspaceStrategy.baseRef;
+        const invalidBase = new OrchestratorMcpFailure({
+          code: "invalid_request",
+          message: `Cannot resolve delegated baseRef "${revision}" to a commit in this project.`,
+        });
+        // Retries use the accepted run's stored SHA, even after the original branch disappears.
+        let baseRef = "HEAD";
+        if (project !== undefined) {
+          if (revision.startsWith("-") || revision.startsWith(":")) return yield* invalidBase;
+          const git = yield* GitVcsDriver.GitVcsDriver;
+          const resolved = yield* git
+            .resolveCommit({ cwd: project.workspaceRoot, revision })
+            .pipe(Effect.mapError(() => invalidBase));
+          baseRef = resolved.commitSha;
+        }
+        workspaceStrategy = {
+          type: "worktree",
+          baseRef: GitRefName.make(baseRef),
+          startFromOrigin: false,
+          pinned: true,
+        };
       } else if (input.workspaceStrategy?.type === "worktree") {
         if (input.workspaceStrategy.baseRef !== undefined) {
           workspaceStrategy = {

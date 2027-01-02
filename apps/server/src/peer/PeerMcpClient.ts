@@ -53,6 +53,13 @@ export class PeerMcpClient extends Context.Service<
   }
 >()("t3/peer/PeerMcpClient") {}
 
+const isPinnedDelegation = Schema.is(Schema.Struct({ type: Schema.Literal("delegated_worktree") }));
+
+export const unsupportedDelegationBase = new OrchestratorMcpFailure({
+  code: "invalid_request",
+  message: "Update the linked environment to pin a delegated worktree to an explicit baseRef.",
+});
+
 const ToolCallResponse = Schema.Struct({
   result: Schema.optional(
     Schema.Struct({
@@ -286,6 +293,13 @@ const make = Effect.gen(function* () {
   const call: PeerMcpClient["Service"]["call"] = Effect.fn("PeerMcpClient.call")(
     function* (input) {
       const resolved = yield* links.resolve(input.environmentId);
+      if (
+        input.tool === "t3_thread_launch" &&
+        isPinnedDelegation(input.arguments.workspaceStrategy) &&
+        resolved.capabilities.pinnedDelegationBase !== true
+      ) {
+        return Result.fail(unsupportedDelegationBase);
+      }
       const limitHeader = {
         [McpInvocationContext.MODE_LIMIT_HEADER]: `${input.limits.runtimeMode}/${input.limits.interactionMode}`,
       };

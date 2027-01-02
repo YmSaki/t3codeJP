@@ -91,6 +91,7 @@ export interface PmWorkerLaunchRequest {
   readonly providerInstanceId: ProviderInstanceId | null;
   readonly model: string | null;
   readonly runtimeMode: RuntimeMode | undefined;
+  readonly baseRef?: string | undefined;
   readonly useWorktree: boolean;
   readonly brief: WorkerContextBrief;
   readonly promptPack: WorkerBriefPromptPack;
@@ -495,7 +496,11 @@ export const make = Effect.fn("PmService.make")(function* (serviceOptions?: PmSe
           });
         } else {
           seenKeys.add(item.clientKey);
-          uniqueItems.push(item);
+          uniqueItems.push(
+            item.baseRef !== undefined && item.useWorktree === undefined
+              ? { ...item, useWorktree: true }
+              : item,
+          );
         }
       }
       const activeWorkerCount = existingWorkers.filter((worker) =>
@@ -587,6 +592,7 @@ export const make = Effect.fn("PmService.make")(function* (serviceOptions?: PmSe
           model: item.model ?? null,
           runtimeMode: item.runtimeMode,
           useWorktree: accepted.useWorktree,
+          ...(item.baseRef === undefined ? {} : { baseRef: item.baseRef }),
           brief: item.brief,
           promptPack,
           initializeWorker: Effect.fn("PmService.initializeWorker")(function* (threadId: ThreadId) {
