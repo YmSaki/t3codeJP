@@ -1415,17 +1415,36 @@ it.effect(
         expect(both).toHaveLength(2);
         expect(new Set(both.map((r) => r.target?.parentThreadId)).size).toBe(2);
         expect(new Set(both.map((r) => r.target?.branch)).size).toBe(2);
-        const peer = { ...input, environmentId: EnvironmentId.make("peer") };
-        yield* Effect.flip(pm.readReservations(peer));
-        yield* Effect.flip(pm.changeReservation(peer));
-        yield* Effect.flip(pm.changeReservation({ ...input, pmThreadId: otherPmThreadId }));
         const release = {
           ...input,
           action: "release" as const,
           expectedVersion: 1,
           commandId: CommandId.make("cancel"),
         };
-        yield* Effect.flip(pm.changeReservation({ ...release, revision: 2 }));
+        const peer = {
+          ...release,
+          environmentId: EnvironmentId.make("peer"),
+          commandId: CommandId.make("peer-release"),
+        };
+        expect((yield* Effect.flip(pm.readReservations(peer))).reason).toBe("unavailable");
+        expect((yield* Effect.flip(pm.changeReservation(peer))).reason).toBe("unavailable");
+        expect(yield* pm.readReservations(input)).toEqual(both);
+        expect(
+          (yield* Effect.flip(pm.changeReservation({ ...release, pmThreadId: otherPmThreadId })))
+            .reason,
+        ).toBe("unavailable");
+        expect((yield* Effect.flip(pm.changeReservation({ ...release, revision: 2 }))).reason).toBe(
+          "conflict",
+        );
+        expect(standardThreadId).not.toBe(first.target!.parentThreadId);
+        yield* sql`INSERT INTO orchestration_v2_projection_threads
+          (thread_id,project_id,title,default_provider,runtime_mode,interaction_mode,created_at,updated_at,payload_json)
+          VALUES (${standardThreadId},${projWeb},'Other','codex','agent','interactive',
+            '2027-01-01T00:00:00Z','2027-01-01T00:00:00Z',json_object('branch',${first.target!.branch}))`;
+        expect((yield* Effect.flip(pm.changeReservation(release))).reason).toBe("invalid");
+        expect(yield* pm.readReservations(input)).toEqual(both);
+        yield* sql`UPDATE orchestration_v2_projection_threads SET payload_json = json_object('branch','other')
+          WHERE thread_id = ${standardThreadId}`;
         yield* sql`INSERT INTO pm_worklog_links VALUES ('run',1,${pmThreadId},${plan.planId},${input.wpId})`;
         expect((yield* Effect.flip(pm.changeReservation(release))).reason).toBe("invalid");
         yield* sql`INSERT INTO orchestration_v2_projection_runs

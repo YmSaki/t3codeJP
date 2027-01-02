@@ -10,6 +10,7 @@ import {
   PmWorkPlanError,
 } from "@t3tools/contracts/pm";
 import * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as PmWorkPlanStore from "./PmWorkPlanStore.ts";
 import { changeReservation as decide } from "./pmWorkReservation.core.ts";
@@ -95,7 +96,7 @@ export const make = Effect.fn("PmReservations.make")(function* (plans: PmWorkPla
         project.project_id,
         parentThreadId,
       );
-      if (next instanceof PmWorkPlanError) return yield* next;
+      if (Schema.is(PmWorkPlanError)(next)) return yield* next;
 
       // Never treat a release, a manually entered stage or a missing run projection as proof of a stop.
       const [blocked] = yield* sql`
