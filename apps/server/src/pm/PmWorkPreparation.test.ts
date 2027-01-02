@@ -134,7 +134,7 @@ it.live(
         title: "Plan",
         planId: null,
         expectedRevision: 0,
-        packages: ["A", "B", "C", "D", "E", "F"].map((key) => ({
+        packages: ["A", "B", "C", "D", "E", "F", "G"].map((key) => ({
           key,
           wpId: null,
           path: [],
@@ -174,6 +174,20 @@ it.live(
           },
         };
       });
+      const unused = yield* reserve(6);
+      const opaque = sql`
+        INSERT INTO orchestration_events
+          (event_id,aggregate_kind,stream_id,stream_version,event_type,occurred_at,actor_kind,
+            payload_json,metadata_json,application_event_version)
+        VALUES ('opaque','thread',${unused.target.parentThreadId},0,'thread.metadata-updated',
+          '2027-01-01T00:00:00Z','server','{','{}',2)`;
+      yield* Effect.flip(opaque);
+      yield* pm.changeReservation({
+        ...unused.input,
+        commandId: CommandId.make("release-unused"),
+        action: "release",
+      });
+      yield* opaque;
       const { target, input } = yield* reserve(0);
       yield* Effect.flip(
         engine.dispatch({

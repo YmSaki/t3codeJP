@@ -23,8 +23,13 @@ export default Effect.gen(function* () {
     WHEN NEW.aggregate_kind = 'thread' AND NEW.event_type IN ('thread.created','thread.metadata-updated')
       AND EXISTS (SELECT 1 FROM pm_work_reservations)
       -- Replay can store opaque payloads. A reserved parent must still pass the checks below.
-      AND (EXISTS (SELECT 1 FROM pm_work_reservations WHERE parent_thread_id = NEW.stream_id)
-        OR json_valid(NEW.payload_json))
+      AND CASE WHEN json_valid(NEW.payload_json) THEN 1
+        WHEN EXISTS (
+          SELECT 1 FROM pm_work_reservations r WHERE r.parent_thread_id = NEW.stream_id
+            AND r.version = (SELECT MAX(version) FROM pm_work_reservations
+              WHERE pm_thread_id = r.pm_thread_id AND plan_id = r.plan_id AND wp_id = r.wp_id)
+        ) THEN RAISE(ABORT, 'Reserved work package')
+        ELSE 0 END
     BEGIN
       SELECT RAISE(ABORT, 'Reserved work package')
       WHERE EXISTS (
