@@ -15,6 +15,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 import * as PmWorkPlanStore from "./PmWorkPlanStore.ts";
 import { changeReservation as decide } from "./pmWorkReservation.core.ts";
 
+const isPlanError = Schema.is(PmWorkPlanError);
 const terminal = OrchestrationV2RunStatus.literals.filter(
   (status) => !isUnfinishedRunStatus(status),
 );
@@ -96,7 +97,7 @@ export const make = Effect.fn("PmReservations.make")(function* (plans: PmWorkPla
         project.project_id,
         parentThreadId,
       );
-      if (Schema.is(PmWorkPlanError)(next)) return yield* next;
+      if (isPlanError(next)) return yield* next;
 
       // Never treat a release, a manually entered stage or a missing run projection as proof of a stop.
       const [blocked] = yield* sql`
