@@ -337,7 +337,9 @@ export function PmBoardSheet({
                         disabled={!canOpen || routeTo(worker.environmentId) === "unavailable"}
                         onPress={() => openThread(worker)}
                       />
-                      {canOpen && worker.environmentId !== environmentId ? <Text className="px-3 text-xs">{gt`Answer remote questions in the task thread. They bypass the PM.`}</Text> : null}
+                      {canOpen && worker.environmentId !== environmentId ? (
+                        <Text className="px-3 text-xs">{gt`Answer remote questions in the task thread. They bypass the PM.`}</Text>
+                      ) : null}
                       {canOpen ? (
                         <PmThreadLinks
                           environmentId={worker.environmentId}
@@ -374,7 +376,11 @@ export function PmBoardSheet({
                             )
                           }
                         />
-                        {canOpen && task.environmentId !== environmentId ? <Text className="px-3 text-xs">{gt`Answer remote questions in the task thread. They bypass the PM.`}</Text> : canOpen && task.question ? <DelegatedDecision question={task.question} /> : null}
+                        {canOpen && task.environmentId !== environmentId ? (
+                          <Text className="px-3 text-xs">{gt`Answer remote questions in the task thread. They bypass the PM.`}</Text>
+                        ) : canOpen && task.question ? (
+                          <DelegatedDecision question={task.question} />
+                        ) : null}
                         {threadId !== null && canOpen ? (
                           <PmThreadLinks environmentId={task.environmentId} threadId={threadId} />
                         ) : null}

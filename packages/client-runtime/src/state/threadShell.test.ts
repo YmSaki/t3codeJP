@@ -400,10 +400,16 @@ describe("v2 thread shell lists", () => {
     };
     registry.set(snapshotAtom(environmentId), {
       ...v2ShellSnapshot,
-      threads: [{...root,status:"completed",activityRunStatus:null, latestRunRequestedAt:v2Now}, {...child, pendingRuntimeRequest:{...child.pendingRuntimeRequest,awaitingDelegator:true}}],
+      threads: [
+        { ...root, status: "completed", activityRunStatus: null, latestRunRequestedAt: v2Now },
+        {
+          ...child,
+          pendingRuntimeRequest: { ...child.pendingRuntimeRequest, awaitingDelegator: true },
+        },
+      ],
     });
     expect(registry.get(parent)?.pendingSubagentRequest).toBeNull();
-    const childRef=threads.threadShellAtom({environmentId,threadId:child.id});
+    const childRef = threads.threadShellAtom({ environmentId, threadId: child.id });
     expect(registry.get(childRef)?.hasPendingUserInput).toBe(false);
     // An idle coordinator is woken for the question in a later commit.
     const before = DateTime.makeUnsafe("2026-06-19T23:00:00.000Z");

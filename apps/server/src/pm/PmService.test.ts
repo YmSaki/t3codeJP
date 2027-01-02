@@ -953,7 +953,9 @@ const delegatedTask = (
 
 const delegationState = () => {
   const tasks = [
-    delegatedTask("task-running", "running", {question:{question:"Which scope?", escalation:null, resumed:false}}),
+    delegatedTask("task-running", "running", {
+      question: { question: "Which scope?", escalation: null, resumed: false },
+    }),
     delegatedTask("task-queued", "pending"),
     delegatedTask("task-remote", "waiting", {
       childThreadId: null,
@@ -1003,8 +1005,11 @@ it.effect("lists and stops the PM thread's delegated tasks only when asked", () 
     expect(yield* service.getBoardSnapshot(pmThreadId)).not.toHaveProperty("delegatedTasks");
     const board = yield* service.getBoardSnapshot(pmThreadId, { includeDelegatedTasks: true });
     expect(board.delegatedTaskCount).toBe(5);
-    const context=yield* service.buildTurnContextPrefix({
-      threadId:pmThreadId,providerDriver:codexDriver,supportsSystemContext:false,userPrompt:"Continue",
+    const context = yield* service.buildTurnContextPrefix({
+      threadId: pmThreadId,
+      providerDriver: codexDriver,
+      supportsSystemContext: false,
+      userPrompt: "Continue",
     });
     expect(context?.promptText).toContain("child-task-running): waiting for user");
     expect(

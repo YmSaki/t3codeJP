@@ -185,12 +185,14 @@ function renderPmContextMarkdown(
     }
   }
 
-  for(const task of board.delegatedTasks ?? []) {
-    const question=task.question;
+  for (const task of board.delegatedTasks ?? []) {
+    const question = task.question;
     if (!question || !task.threadId) continue;
     const status = question.answeredBy
       ? `answered by ${question.answeredBy.type === "agent" ? "delegator" : "user"}${question.resumed ? ", resumed" : ""}`
-      : question.escalation === undefined ? "waiting for delegator" : "waiting for user";
+      : question.escalation === undefined
+        ? "waiting for delegator"
+        : "waiting for user";
     lines.push(`- Delegated decision (thread: ${task.threadId}): ${status}.`);
   }
   return lines.join("\n");

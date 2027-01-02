@@ -6490,6 +6490,7 @@
   "61a07319484ed951": "Respondió el usuario",
   "8f902cf4bcc79908": "Trabajo reanudado",
   "3c4e0973427d8b54": "Esperando a quien delegó la tarea",
+  "67ac1fd2bedb7963": "Responde a las preguntas remotas en el hilo de la tarea. No pasan por el PM.",
   "0ced932c4cb4e668": ["Elegir entorno, ", ["label"], ", sin conexión"],
   "bfb9a8421ee70d25": ["Elegir entorno, ", ["label"], ", conectado"],
   "df5fdc7a4d8c2be3": ["en ", { "i": 1, "v": "v" }],

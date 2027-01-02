@@ -6644,6 +6644,7 @@
   "61a07319484ed951": "Benutzer hat geantwortet",
   "8f902cf4bcc79908": "Arbeit fortgesetzt",
   "3c4e0973427d8b54": "Warten auf den Auftraggeber",
+  "67ac1fd2bedb7963": "Beantworte Fragen aus anderen Umgebungen im Aufgaben-Thread. Sie gehen nicht über den PM.",
   "0ced932c4cb4e668": ["Umgebung wählen, ", ["label"], ", Offline"],
   "bfb9a8421ee70d25": ["Umgebung wählen, ", ["label"], ", Verbunden"],
   "df5fdc7a4d8c2be3": ["auf ", { "i": 1, "v": "v" }],

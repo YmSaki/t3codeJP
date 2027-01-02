@@ -4993,9 +4993,24 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
   });
 
   describe("taskPrompt", () => {
+    it("preserves a remote task without advertising a local-only tool", () => {
+      assert.equal(
+        taskPrompt({ task: "Review the plan", role: "research" }),
+        "Act as the research sub-agent for this task.\n\nReview the plan",
+      );
+      assert.equal(taskPrompt({ task: "Review the plan" }), "Review the plan");
+    });
+    it("only suggests the tool on a local child with MCP support", () => {
+      const input = { task: "Review the plan" };
+      assert.equal(taskPrompt(input, { canAskDelegator: false }), input.task);
+      assert.include(taskPrompt(input, { canAskDelegator: true }), "t3_ask_delegator");
+    });
     // Providers run a prompt as a native slash command only when it starts with one.
     it("keeps a leading slash command first when the task has a role", () => {
-      const prompt = taskPrompt({ task: "/echo-probe alpha", role: "research" });
+      const prompt = taskPrompt(
+        { task: "/echo-probe alpha", role: "research" },
+        { canAskDelegator: true },
+      );
       assert.isTrue(prompt.startsWith("/echo-probe alpha"), JSON.stringify(prompt));
     });
   });

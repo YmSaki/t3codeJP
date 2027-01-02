@@ -396,7 +396,8 @@ export function presentThreadShell(
       (newest === null || task.needsUserActionAt > newest)
         ? task.needsUserActionAt
         : newest,
-    (thread.pendingRuntimeRequest?.kind === "user_input" && !thread.pendingRuntimeRequest.awaitingDelegator)
+    thread.pendingRuntimeRequest?.kind === "user_input" &&
+      !thread.pendingRuntimeRequest.awaitingDelegator
       ? iso(thread.pendingRuntimeRequest.createdAt)
       : null,
   );
@@ -444,7 +445,10 @@ export function presentThreadShell(
       thread.pendingRuntimeRequest.kind !== "auth_refresh",
     // Async questions count too, so a thread with any open question leaves Working. So does a
     // wait on work only the user can finish; that has no card, and its own end wakes the agent.
-    hasPendingUserInput: (thread.pendingRuntimeRequest?.kind === "user_input" && !thread.pendingRuntimeRequest.awaitingDelegator) || waitsOnUserAction,
+    hasPendingUserInput:
+      (thread.pendingRuntimeRequest?.kind === "user_input" &&
+        !thread.pendingRuntimeRequest.awaitingDelegator) ||
+      waitsOnUserAction,
     pendingUserInputAt,
     pendingSubagentRequest,
     pendingGuestMessageCount: thread.pendingGuestMessageCount ?? 0,

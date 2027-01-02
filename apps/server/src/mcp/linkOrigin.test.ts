@@ -893,10 +893,17 @@ it.layer(makeTestLayer())("work a link starts", (it) => {
       };
       const answering = { ...trusted, client: { ...trusted.client!, senderThread: sender } };
       const escalated = yield* call(answering, "t3_pending_request", {
-        action:"escalate",threadId,requestId,
-        answers:{reason:"No agreed colour", options:"Red or green",recommendation:"Green", reference:"Issue #42"},
+        action: "escalate",
+        threadId,
+        requestId,
+        answers: {
+          reason: "No agreed colour",
+          options: "Red or green",
+          recommendation: "Green",
+          reference: "Issue #42",
+        },
       });
-      assert.equal(failureCode(escalated),"invalid_request");
+      assert.equal(failureCode(escalated), "invalid_request");
       const answered = yield* call(answering, "t3_pending_request", {
         action: "respond",
         threadId,

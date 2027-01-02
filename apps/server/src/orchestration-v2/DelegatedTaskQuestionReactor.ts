@@ -81,10 +81,14 @@ const make = Effect.gen(function* () {
     if (request.blocking) {
       const parent = yield* projections.getThreadShell(task.threadId);
       if (
-        !parent || parent.latestRunStopRequested || parent.status === "interrupted" ||
-        (pm._tag === "Some" && ((yield* pm.value.getGlobalKillSwitch) ||
-          (yield* pm.value.getConfig(task.threadId))?.killSwitchActive))
-      ) return yield* escalate(task.threadId, task.childThreadId, request.id);
+        !parent ||
+        parent.latestRunStopRequested ||
+        parent.status === "interrupted" ||
+        (pm._tag === "Some" &&
+          ((yield* pm.value.getGlobalKillSwitch) ||
+            (yield* pm.value.getConfig(task.threadId))?.killSwitchActive))
+      )
+        return yield* escalate(task.threadId, task.childThreadId, request.id);
     }
     const key = `${task.threadId}:${request.id}`;
     const label = reportLabel(task.title?.trim() || task.prompt);
@@ -221,11 +225,17 @@ const make = Effect.gen(function* () {
     }
     if (runId === undefined && request.blocking) {
       // A restart can miss the end of a wake already delivered before shutdown.
-      const messageId = MessageId.make(`message:delegated-task-question:${parentThreadId}:${request.id}`);
-      const { messages } = yield* projections.getThreadRecords(parentThreadId, ["messages"], {messageIds: [messageId]});
+      const messageId = MessageId.make(
+        `message:delegated-task-question:${parentThreadId}:${request.id}`,
+      );
+      const { messages } = yield* projections.getThreadRecords(parentThreadId, ["messages"], {
+        messageIds: [messageId],
+      });
       const wakeId = messages[0]?.runId;
       if (wakeId) {
-        const { runs } = yield* projections.getThreadRecords(parentThreadId, ["runs"], {runIds: [wakeId]});
+        const { runs } = yield* projections.getThreadRecords(parentThreadId, ["runs"], {
+          runIds: [wakeId],
+        });
         const wake = runs[0];
         if (wake?.userMessageId === messageId && !isUnfinishedRunStatus(wake.status))
           yield* escalate(parentThreadId, child.id, request.id);
@@ -241,10 +251,7 @@ const make = Effect.gen(function* () {
       if (event.type === "run.updated") {
         const prefix = `message:delegated-task-question:${event.threadId}:`;
         const messageId = event.payload.userMessageId;
-        if (
-          messageId?.startsWith(prefix) &&
-          !isUnfinishedRunStatus(event.payload.status)
-        ) {
+        if (messageId?.startsWith(prefix) && !isUnfinishedRunStatus(event.payload.status)) {
           const { messages } = yield* projections.getThreadRecords(event.threadId, ["messages"], {
             messageIds: [messageId],
           });

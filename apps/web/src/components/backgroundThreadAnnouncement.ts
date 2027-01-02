@@ -55,7 +55,8 @@ export function resolveBackgroundThreadRunStatus(thread: {
     | "latestRunQuiet"
     | "latestRunStopRequested"
     | "pendingBackgroundTasks"
-  > & Partial<Pick<SidebarThreadSummary["source"], "pendingRuntimeRequest">>;
+  > &
+    Partial<Pick<SidebarThreadSummary["source"], "pendingRuntimeRequest">>;
 }): OrchestrationV2RunStatus | null {
   const status = thread.latestRun?.status ?? null;
   if (

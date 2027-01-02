@@ -15136,9 +15136,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           commandId: command.commandId,
           threadId: command.threadId,
           messageId: MessageId.make(`async-answer:${command.requestId}`),
-          text: runtimeRequest.blocking && responder?.type === "agent" && responder.rationale
-            ? [...replies, responder.rationale].join("\n\n")
-            : replies.join("\n\n"),
+          text:
+            runtimeRequest.blocking && responder?.type === "agent" && responder.rationale
+              ? [...replies, responder.rationale].join("\n\n")
+              : replies.join("\n\n"),
           attachments: Object.values(command.attachmentsByQuestionId ?? {}).flat(),
           // An agent answers through MCP, so only its delegator's answer binds a follow-up.
           ...(responder?.type === "agent"

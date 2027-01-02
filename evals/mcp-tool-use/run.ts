@@ -1479,8 +1479,11 @@ export const buildMessages = (sample: Sample) => {
     userText,
   );
   const childPrompt = () => {
-    const task = taskPrompt({ task: prompt, role: delegateRole });
     const { linkedSender } = testCase.setup;
+    const task = taskPrompt(
+      { task: prompt, role: delegateRole },
+      { canAskDelegator: linkedSender === undefined },
+    );
     return linkedSender === undefined
       ? task
       : withMessageSenderNote({ createdBy: "agent", creationSource: "mcp", linkedSender }, task);

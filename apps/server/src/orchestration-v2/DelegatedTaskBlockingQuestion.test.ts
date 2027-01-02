@@ -428,10 +428,15 @@ it.layer(layerTest)("delegated task blocking questions", (it) => {
           }),
         );
         const store = yield* ProjectionStore.ProjectionStoreV2;
-        assert.isTrue((yield* store.getThreadShell(seeded.childThreadId))?.pendingRuntimeRequest?.awaitingDelegator);
+        assert.isTrue(
+          (yield* store.getThreadShell(seeded.childThreadId))?.pendingRuntimeRequest
+            ?.awaitingDelegator,
+        );
         yield* engine.dispatch(command);
         yield* engine.dispatch(command);
-        assert.isTrue((yield* store.getThreadShell(seeded.childThreadId))?.pendingRuntimeRequest?.userOnly);
+        assert.isTrue(
+          (yield* store.getThreadShell(seeded.childThreadId))?.pendingRuntimeRequest?.userOnly,
+        );
         const held = yield* readTask(seeded);
         assert.equal(held.workState, "waiting_for_decision");
         assert.deepEqual(
@@ -549,16 +554,26 @@ it.layer(layerTest)("delegated task blocking questions", (it) => {
       yield* reactToRequest(seeded, id);
       const projections = yield* ProjectionStore.ProjectionStoreV2;
       const parent = yield* projections.getThreadRecords(seeded.parentThreadId, ["runs"]);
-      const wake = parent.runs.find((r) => r.userMessageId?.startsWith("message:delegated-task-question:"))!;
-      yield* Orchestrator.OrchestratorV2.use((engine)=>engine.dispatch({
-        type:"queued-run.cancel",threadId:seeded.parentThreadId,commandId:CommandId.make("cancel-delegator-wake"),runId:wake.id,
-      }));
-      yield* reactToRequest(seeded,id);
-      yield* reactToRequest(seeded,id);
-      const question = yield* projections.getRuntimeRequest(seeded.childThreadId,id);
-      assert.equal(question?.escalation,null);
-      assert.equal(question?.status,"pending");
-      assert.lengthOf((yield* projections.getThreadRecords(seeded.parentThreadId, ["runs"])).runs,parent.runs.length);
+      const wake = parent.runs.find((r) =>
+        r.userMessageId?.startsWith("message:delegated-task-question:"),
+      )!;
+      yield* Orchestrator.OrchestratorV2.use((engine) =>
+        engine.dispatch({
+          type: "queued-run.cancel",
+          threadId: seeded.parentThreadId,
+          commandId: CommandId.make("cancel-delegator-wake"),
+          runId: wake.id,
+        }),
+      );
+      yield* reactToRequest(seeded, id);
+      yield* reactToRequest(seeded, id);
+      const question = yield* projections.getRuntimeRequest(seeded.childThreadId, id);
+      assert.equal(question?.escalation, null);
+      assert.equal(question?.status, "pending");
+      assert.lengthOf(
+        (yield* projections.getThreadRecords(seeded.parentThreadId, ["runs"])).runs,
+        parent.runs.length,
+      );
     }),
   );
 

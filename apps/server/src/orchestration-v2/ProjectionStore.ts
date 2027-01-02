@@ -352,7 +352,8 @@ export function isSnoozed(
   if ((thread.pendingGuestMessageCount ?? 0) > 0) return false;
   const snoozedAtMs = epochMillis(thread.snoozedAt);
   if (
-    thread.pendingRuntimeRequest !== null && !thread.pendingRuntimeRequest.awaitingDelegator &&
+    thread.pendingRuntimeRequest !== null &&
+    !thread.pendingRuntimeRequest.awaitingDelegator &&
     (thread.pendingRuntimeRequest.kind !== "user_input" ||
       snoozedAtMs === null ||
       DateTime.toEpochMillis(thread.pendingRuntimeRequest.createdAt) > snoozedAtMs)
@@ -2621,7 +2622,9 @@ function pendingRuntimeRequestSummary(
     createdAt: request.createdAt,
     blocking: request.responseCapability.type !== "message" || request.blocking === true,
     ...(request.kind === "user_input" && request.blocking
-      ? request.escalation === undefined ? { awaitingDelegator: true } : { userOnly: true }
+      ? request.escalation === undefined
+        ? { awaitingDelegator: true }
+        : { userOnly: true }
       : {}),
   };
 }

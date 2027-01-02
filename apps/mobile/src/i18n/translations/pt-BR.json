@@ -6454,6 +6454,7 @@
   "61a07319484ed951": "O usuário respondeu",
   "8f902cf4bcc79908": "Trabalho retomado",
   "3c4e0973427d8b54": "Aguardando quem delegou",
+  "67ac1fd2bedb7963": "Responda às perguntas remotas na conversa da tarefa. Elas não passam pelo PM.",
   "0ced932c4cb4e668": ["Escolher ambiente, ", ["label"], ", offline"],
   "bfb9a8421ee70d25": ["Escolher ambiente, ", ["label"], ", conectado"],
   "df5fdc7a4d8c2be3": ["em ", { "i": 1, "v": "v" }],

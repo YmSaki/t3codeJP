@@ -498,7 +498,8 @@ export function startThreadNotifications(
         quiet:
           state.raw.latestRunStopRequested === true ||
           state.raw.latestRunQuiet === true ||
-          (state.raw.status === "completed" && state.raw.pendingRuntimeRequest?.awaitingDelegator === true) ||
+          (state.raw.status === "completed" &&
+            state.raw.pendingRuntimeRequest?.awaitingDelegator === true) ||
           !inProjectScope(environmentId, state.thread),
         snoozed: isSnoozedForNotification(state.thread, state.completedAt, now),
       });

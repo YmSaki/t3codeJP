@@ -635,8 +635,10 @@ export function PmControlPanel(props: PmControlPanelProps) {
                             </p>
                           ) : null}
                         </button>
-                        {canOpen && worker.environmentId !== props.environmentId ? <p className="text-xs text-muted-foreground">{gt`Answer remote questions in the task thread. They bypass the PM.`}</p> : null}
-                      {canOpen ? (
+                        {canOpen && worker.environmentId !== props.environmentId ? (
+                          <p className="text-xs text-muted-foreground">{gt`Answer remote questions in the task thread. They bypass the PM.`}</p>
+                        ) : null}
+                        {canOpen ? (
                           <PmThreadLinks
                             environmentId={worker.environmentId}
                             threadId={worker.threadId}
@@ -693,7 +695,11 @@ export function PmControlPanel(props: PmControlPanelProps) {
                           />
                         ) : null}
                       </button>
-                      {canOpen && task.environmentId !== props.environmentId ? <p className="text-xs text-muted-foreground">{gt`Answer remote questions in the task thread. They bypass the PM.`}</p> : canOpen && task.question ? <DelegatedDecision question={task.question} /> : null}
+                      {canOpen && task.environmentId !== props.environmentId ? (
+                        <p className="text-xs text-muted-foreground">{gt`Answer remote questions in the task thread. They bypass the PM.`}</p>
+                      ) : canOpen && task.question ? (
+                        <DelegatedDecision question={task.question} />
+                      ) : null}
                       {threadId !== null && canOpen ? (
                         <PmThreadLinks environmentId={task.environmentId} threadId={threadId} />
                       ) : null}

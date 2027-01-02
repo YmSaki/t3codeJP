@@ -50,19 +50,24 @@ describe("boardDelegatedTasks", () => {
   });
 
   it("keeps an open decision on its own live local task and preserves answered history", () => {
-    const question = {question:"Which scope?", resumed:false};
-    const {rows}=boardDelegatedTasks({
-      tasks:[
-        task("local","waiting",{question}),
-        task("remote","waiting",{...remote("child-local"),question}),
-        task("cancelled","cancelled",{question}),
-        task("answered","completed",{question:{...question,resumed:true,answeredBy:{type:"user"}}}),
+    const question = { question: "Which scope?", resumed: false };
+    const { rows } = boardDelegatedTasks({
+      tasks: [
+        task("local", "waiting", { question }),
+        task("remote", "waiting", { ...remote("child-local"), question }),
+        task("cancelled", "cancelled", { question }),
+        task("answered", "completed", {
+          question: { ...question, resumed: true, answeredBy: { type: "user" } },
+        }),
       ],
-      total:4,
-      hereEnvironmentId:here,
-      workers:[],
+      total: 4,
+      hereEnvironmentId: here,
+      workers: [],
     });
-    expect(rows.filter(row=>row.question).map(row=>row.taskId)).toEqual(["local","answered"]);
+    expect(rows.filter((row) => row.question).map((row) => row.taskId)).toEqual([
+      "local",
+      "answered",
+    ]);
   });
 
   it("leaves a linked-environment PM worker to its worker row, in rows, count and stop", () => {
