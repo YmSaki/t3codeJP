@@ -1,11 +1,11 @@
-const REPO = "pingdotgg/t3code";
+import { GITHUB_REPOSITORY_API_URL, GITHUB_REPOSITORY_URL } from "./site";
 
-export const RELEASES_URL = `https://github.com/${REPO}/releases`;
+export const RELEASES_URL = `${GITHUB_REPOSITORY_URL}/releases`;
 export const NIGHTLY_RELEASES_URL = `${RELEASES_URL}?q=nightly&expanded=true`;
 
-const LATEST_API_URL = `https://api.github.com/repos/${REPO}/releases/latest`;
+const LATEST_API_URL = `${GITHUB_REPOSITORY_API_URL}/releases/latest`;
 // GitHub's latest endpoint excludes prereleases; the newest nightly comes from the ordered release list.
-const LIST_API_URL = `https://api.github.com/repos/${REPO}/releases?per_page=10`;
+const LIST_API_URL = `${GITHUB_REPOSITORY_API_URL}/releases?per_page=10`;
 
 export type ReleaseChannel = "stable" | "nightly";
 
