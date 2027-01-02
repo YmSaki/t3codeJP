@@ -2843,8 +2843,19 @@ it.live(
       const transport = yield* FetchHttpClient.Fetch;
       let drop = false;
       let lost = "";
+      let refusal: string | undefined;
+      const refusedStrategies: unknown[] = [];
       const fetch: typeof globalThis.fetch = async (input, init) => {
         const body = init?.body instanceof Uint8Array ? new TextDecoder().decode(init.body) : "";
+        if (refusal && body.includes('"t3_thread_launch"')) {
+          const rpc: {
+            id: number | string;
+            params: { arguments: { workspaceStrategy: unknown } };
+          } = JSON.parse(body);
+          refusedStrategies.push(rpc.params.arguments.workspaceStrategy);
+          const error = { code: -32602, message: refusal };
+          return Response.json({ jsonrpc: "2.0", id: rpc.id, error });
+        }
         const response = await transport(input, init);
         if (drop && body.includes('"t3_thread_launch"')) {
           lost = await response.text();
@@ -2964,6 +2975,28 @@ it.live(
           expect(denied.structuredContent, JSON.stringify(denied.content)).toMatchObject({
             rejected: [{ reason: "worktree_required" }],
           });
+          refusal =
+            'Invalid parameters for tool \'t3_thread_launch\': Missing key\n  at ["workspaceStrategy"]["baseRef"]';
+          const legacy = yield* a.call("delegate_task", { ...isolated, clientRequestId: "legacy" });
+          const legacyBatch = yield* batch(true);
+          for (const result of [legacy, legacyBatch]) {
+            expect(result.isError, JSON.stringify(result.content)).toBe(true);
+            expect(JSON.stringify(result.content)).toContain("Update the linked environment");
+            expect(JSON.stringify(result.content)).toContain("keep worktree isolation");
+          }
+          expect(refusedStrategies).toEqual([{ type: "worktree" }, { type: "worktree" }]);
+
+          refusal = "Could not resolve baseRef in private project.";
+          const otherError = yield* a.call("delegate_task", {
+            ...isolated,
+            clientRequestId: "other",
+          });
+          expect(JSON.stringify(otherError.content)).toContain(refusal);
+          const otherBatch = yield* batch(true);
+          expect(JSON.stringify(otherBatch.content)).toContain("PM dispatch failed");
+          expect(JSON.stringify(otherBatch.content)).not.toContain(refusal);
+          refusal = undefined;
+
           drop = true;
           const dropped = yield* a.call("delegate_task", { ...isolated, clientRequestId: "lost" });
           expect(dropped.isError, JSON.stringify(dropped.content)).toBe(true);
