@@ -9941,6 +9941,7 @@
   "3c4e0973427d8b54": "Väntar på uppdragsgivaren",
   "e9eea24eb6999f18": "Öppna fjärrtråden för frågor. PM-beslut spåras bara lokalt.",
   "47c588582842fc81": "Could not stop active workers",
+  "7c4315ea9e550f48": "Ett fjärrstopp i den här tråden är obekräftat. Det kan gälla en tidigare körning.",
   "8771b43a86d6aaa0": "Fjärrstopp ej bekräftat",
   "8ce8de303ddd34bc": "Stopp begärt",
   "2735c014a614e66c": ["Begärde stopp för ", ["count"], " aktiva arbetare och aktiverade nödstoppet."],

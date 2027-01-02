@@ -333,16 +333,13 @@ export function PmBoardSheet({
                         icon="text.bubble"
                         label={worker.title}
                         description={worker.lastMessagePreview ?? undefined}
-                        detail={
-                          worker.stopPending
-                            ? gt`Remote stop unconfirmed`
-                            : worker.preparing
-                              ? gt`Preparing`
-                              : m(STATUS_LABELS[worker.status])
-                        }
+                        detail={worker.preparing ? gt`Preparing` : m(STATUS_LABELS[worker.status])}
                         disabled={!canOpen || routeTo(worker.environmentId) === "unavailable"}
                         onPress={() => openThread(worker)}
                       />
+                      {worker.stopPending ? (
+                        <Text className="px-3 text-xs">{gt`A remote stop is unconfirmed for this thread, possibly for an earlier run.`}</Text>
+                      ) : null}
                       {canOpen && worker.environmentId !== environmentId ? (
                         <Text className="px-3 text-xs">{gt`Open the remote thread for questions. PM decision tracking is local only.`}</Text>
                       ) : null}

@@ -10915,6 +10915,7 @@
   "3c4e0973427d8b54": "Oczekiwanie na decyzję zlecającego",
   "e9eea24eb6999f18": "Sprawdź pytania w zdalnym wątku. Śledzenie decyzji PM jest dostępne tylko lokalnie.",
   "47c588582842fc81": "Nie można zatrzymać aktywnych pracowników",
+  "7c4315ea9e550f48": "W tym wątku brakuje potwierdzenia zdalnego zatrzymania. Może ono dotyczyć wcześniejszego uruchomienia.",
   "8771b43a86d6aaa0": "Zdalne zatrzymanie niepotwierdzone",
   "8ce8de303ddd34bc": "Wysłano żądanie zatrzymania",
   "2735c014a614e66c": ["Wysłano żądanie zatrzymania aktywnych wykonawców (", ["count"], ") i włączono blokadę awaryjną."],

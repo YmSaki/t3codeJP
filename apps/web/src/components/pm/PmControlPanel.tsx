@@ -594,11 +594,9 @@ export function PmControlPanel(props: PmControlPanelProps) {
                                   {worker.title}
                                 </span>
                                 <Badge variant={STATUS_BADGE_VARIANT[worker.status]} size="sm">
-                                  {worker.stopPending
-                                    ? gt`Remote stop unconfirmed`
-                                    : worker.preparing
-                                      ? gt`Preparing`
-                                      : statusLabel(worker.status, gt)}
+                                  {worker.preparing
+                                    ? gt`Preparing`
+                                    : statusLabel(worker.status, gt)}
                                 </Badge>
                               </div>
                               <div className="mt-1 flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
@@ -630,6 +628,9 @@ export function PmControlPanel(props: PmControlPanelProps) {
                               />
                             ) : null}
                           </div>
+                          {worker.stopPending ? (
+                            <p className="text-xs text-warning">{gt`A remote stop is unconfirmed for this thread, possibly for an earlier run.`}</p>
+                          ) : null}
                           {worker.lastMessagePreview !== null &&
                           worker.lastMessagePreview.trim() !== "" ? (
                             <p className="line-clamp-2 text-xs text-muted-foreground">

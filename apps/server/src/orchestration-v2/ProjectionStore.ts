@@ -10789,17 +10789,12 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           options.includeQuestions === false || remoteExclusions.length === 0
             ? []
             : yield* sql<{ environment_id: string; thread_id: string }>`
-            WITH targets AS (
-              SELECT json_extract(task.payload_json, '$.remoteChild.environmentId') AS environment_id,
-                json_extract(task.payload_json, '$.remoteChild.threadId') AS thread_id,
-                ${stopPending} AS pending, task.rowid AS position
-              FROM orchestration_v2_projection_subagents task
-              WHERE task.thread_id = ${threadId} AND task.origin = 'app_owned'
-                AND json_extract(task.payload_json, '$.remoteChild.threadId') IS NOT NULL
-                AND NOT ${includeTarget}
-            )
-            SELECT environment_id, thread_id FROM targets
-            WHERE pending AND position IN (SELECT MAX(position) FROM targets GROUP BY environment_id, thread_id)
+            -- A queued run can stop before an earlier run in the same thread.
+            SELECT DISTINCT json_extract(task.payload_json, '$.remoteChild.environmentId') AS environment_id,
+              json_extract(task.payload_json, '$.remoteChild.threadId') AS thread_id
+            FROM orchestration_v2_projection_subagents task
+            WHERE task.thread_id = ${threadId} AND task.origin = 'app_owned'
+              AND ${stopPending} AND NOT (${includeTarget})
           `;
         const questions = new Map<string, DelegatedQuestionSummary>();
         if (options.includeQuestions !== false && children.length > 0) {

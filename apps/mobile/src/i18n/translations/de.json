@@ -6645,6 +6645,7 @@
   "8f902cf4bcc79908": "Arbeit fortgesetzt",
   "3c4e0973427d8b54": "Warten auf den Auftraggeber",
   "e9eea24eb6999f18": "Öffne bei Fragen den Remote-Thread. PM-Entscheidungen werden nur lokal nachverfolgt.",
+  "7c4315ea9e550f48": "Für diesen Thread steht eine Stoppbestätigung der Gegenstelle aus, möglicherweise für einen früheren Lauf.",
   "8771b43a86d6aaa0": "Remote-Stopp unbestätigt",
   "0ced932c4cb4e668": ["Umgebung wählen, ", ["label"], ", Offline"],
   "bfb9a8421ee70d25": ["Umgebung wählen, ", ["label"], ", Verbunden"],

@@ -6009,6 +6009,7 @@
   "8f902cf4bcc79908": "Work resumed",
   "3c4e0973427d8b54": "Waiting for delegator",
   "e9eea24eb6999f18": "Open the remote thread for questions. PM decision tracking is local only.",
+  "7c4315ea9e550f48": "A remote stop is unconfirmed for this thread, possibly for an earlier run.",
   "8771b43a86d6aaa0": "Remote stop unconfirmed",
   "0ced932c4cb4e668": ["Choose environment, ", ["label"], ", Offline"],
   "bfb9a8421ee70d25": ["Choose environment, ", ["label"], ", Connected"],

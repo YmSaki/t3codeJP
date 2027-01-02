@@ -10271,6 +10271,7 @@
   "3c4e0973427d8b54": "En attente du délégant",
   "e9eea24eb6999f18": "Consultez les questions dans le fil distant. Le suivi des décisions du PM est uniquement local.",
   "47c588582842fc81": "Could not stop active workers",
+  "7c4315ea9e550f48": "Un arrêt distant reste à confirmer dans ce fil, peut-être pour une exécution précédente.",
   "8771b43a86d6aaa0": "Arrêt distant non confirmé",
   "8ce8de303ddd34bc": "Arrêt demandé",
   "2735c014a614e66c": ["Arrêt demandé pour ", ["count"], " agents actifs et arrêt d’urgence activé."],

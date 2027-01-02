@@ -10205,6 +10205,7 @@
   "3c4e0973427d8b54": "Esperando a quien delegó la tarea",
   "e9eea24eb6999f18": "Abre el hilo remoto para ver las preguntas. El seguimiento de decisiones del PM es solo local.",
   "47c588582842fc81": "Could not stop active workers",
+  "7c4315ea9e550f48": "Falta confirmar una parada remota en este hilo, quizá de una ejecución anterior.",
   "8771b43a86d6aaa0": "Parada remota sin confirmar",
   "8ce8de303ddd34bc": "Parada solicitada",
   "2735c014a614e66c": ["Se solicitó detener a ", ["count"], " agentes activos y se activó la parada de emergencia."],

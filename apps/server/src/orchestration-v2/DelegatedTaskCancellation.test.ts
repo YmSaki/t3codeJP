@@ -7,6 +7,7 @@ import {
   MessageId,
   NodeId,
   ProjectId,
+  RunId,
   ThreadId,
 } from "@t3tools/contracts/baseSchemas";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
@@ -290,6 +291,7 @@ it.effect(
         remoteChild: {
           environmentId: EnvironmentId.make("environment:board-stop-remote"),
           threadId: ThreadId.make("thread:board-stop-remote"),
+          runId: RunId.make("remote:original"),
           label: "Remote",
         },
       });
@@ -381,29 +383,35 @@ it.effect(
       const workerStatus = () =>
         threads.listDirectAppOwnedTasks(parentThreadId, {
           finishedLimit: 0,
+          excludedLocalThreadIds: [runningChild],
           excludedRemoteTargets: [
             workerTarget,
             { ...workerTarget, environmentId: EnvironmentId.make("other") },
           ],
         });
-      const reported = (stoppedThere: boolean) =>
+      const reported = (stoppedThere: boolean, original = false) =>
         projections.apply({
-          id: EventId.make(`event:board-stop:remote:${stoppedThere}`),
+          id: EventId.make(`event:board-stop:remote:${stoppedThere}:${original}`),
           type: "subagent.updated",
           threadId: parentThreadId,
           runId: parentRun.id,
           occurredAt: now,
           payload: {
             ...remoteAfter!,
-            id: NodeId.make("node:board-stop:finished-worker"),
-            remoteChild: { ...remote, stoppedThere },
+            id: original ? remoteTask.id : NodeId.make("node:board-stop:finished-worker"),
+            remoteChild: {
+              ...remote,
+              runId: original ? remote.runId! : RunId.make("remote:queued"),
+              stoppedThere,
+            },
           },
         });
-      assert.deepEqual((yield* workerStatus()).pendingWorkerStops ?? [], []);
       yield* reported(false);
       assert.deepEqual((yield* workerStatus()).pendingWorkerStops, [workerTarget]);
       yield* reported(true);
-      assert.deepEqual((yield* workerStatus()).pendingWorkerStops ?? [], []);
+      assert.deepEqual((yield* workerStatus()).pendingWorkerStops, [workerTarget]);
+      yield* reported(true, true);
+      assert.deepEqual((yield* workerStatus()).pendingWorkerStops, []);
       assert.equal(remoteAfter?.completionDelivery?.state, "disposed");
       assert.deepEqual((yield* threadState(runningChild)).runs, ["interrupted"]);
       // Stop held the queued turn; cancelling the task then removed it.

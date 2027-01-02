@@ -9669,6 +9669,7 @@
   "3c4e0973427d8b54": "Waiting for delegator",
   "e9eea24eb6999f18": "Open the remote thread for questions. PM decision tracking is local only.",
   "47c588582842fc81": "Could not stop active workers",
+  "7c4315ea9e550f48": "A remote stop is unconfirmed for this thread, possibly for an earlier run.",
   "8771b43a86d6aaa0": "Remote stop unconfirmed",
   "8ce8de303ddd34bc": "Stop requested",
   "2735c014a614e66c": ["Requested a stop for ", ["count"], " active workers and activated the kill switch."],

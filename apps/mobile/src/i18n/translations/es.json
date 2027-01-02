@@ -6491,6 +6491,7 @@
   "8f902cf4bcc79908": "Trabajo reanudado",
   "3c4e0973427d8b54": "Esperando a quien delegó la tarea",
   "e9eea24eb6999f18": "Abre el hilo remoto para ver las preguntas. El seguimiento de decisiones del PM es solo local.",
+  "7c4315ea9e550f48": "Falta confirmar una parada remota en este hilo, quizá de una ejecución anterior.",
   "8771b43a86d6aaa0": "Parada remota sin confirmar",
   "0ced932c4cb4e668": ["Elegir entorno, ", ["label"], ", sin conexión"],
   "bfb9a8421ee70d25": ["Elegir entorno, ", ["label"], ", conectado"],
