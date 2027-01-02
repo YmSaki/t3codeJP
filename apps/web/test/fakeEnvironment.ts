@@ -239,6 +239,7 @@ function run(
 }
 
 export interface FakeThread {
+  readonly agentProfile?: OrchestrationV2ThreadProjection["thread"]["agentProfile"];
   readonly projectId?: ProjectId;
   /** Makes this a side chat of that thread. */
   readonly sideChatOf?: ThreadId;
@@ -365,6 +366,7 @@ function projectionOf(thread: FakeThread): OrchestrationV2ThreadProjection {
       title: shell.title,
       providerInstanceId: shell.providerInstanceId,
       modelSelection: shell.modelSelection,
+      ...(thread.agentProfile ? { agentProfile: thread.agentProfile } : {}),
       runtimeMode: shell.runtimeMode,
       interactionMode: shell.interactionMode,
       branch: shell.branch,

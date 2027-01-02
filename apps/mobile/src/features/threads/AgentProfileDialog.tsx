@@ -18,6 +18,7 @@ export function AgentProfileDialog(props: {
   readonly environmentId: EnvironmentId;
   readonly projectId: ProjectId;
   readonly projectRoot: string;
+  readonly draftKey: string;
   readonly runtimeMode: RuntimeMode;
   readonly modelSelection: ModelSelection;
   readonly onCreated: (threadId: ThreadId) => void;
@@ -30,6 +31,7 @@ export function AgentProfileDialog(props: {
       environmentId,
       projectId,
       runtimeMode,
+      draftKey: props.draftKey,
       creationSource: "mobile",
     }),
   );

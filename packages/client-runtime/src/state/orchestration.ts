@@ -122,6 +122,11 @@ interface ProfileDialogState {
   readonly problem?: "list" | "preview" | "launch";
 }
 
+// The dialog can unmount on disconnect after the server has already accepted its launch.
+const pendingProfileLaunches = Atom.make(
+  new Map<string, NonNullable<ProfileDialogState["selected"]>>(),
+).pipe(Atom.keepAlive);
+
 type ProfileCommands = Pick<
   ReturnType<typeof createOrchestrationEnvironmentAtoms>,
   "listAgentProfiles" | "previewAgentProfile" | "launchProfileThread"
@@ -135,18 +140,41 @@ export function createProfileDialog(
     readonly projectId: ProjectId;
     readonly runtimeMode: RuntimeMode;
     readonly creationSource: "web" | "mobile";
+    readonly draftKey: string;
   },
 ) {
   const { environmentId, projectId, runtimeMode, creationSource } = target;
+  const key = JSON.stringify([
+    environmentId,
+    projectId,
+    creationSource,
+    target.draftKey,
+    runtimeMode,
+  ]);
+  const forget = (commandId: CommandId) =>
+    registry.update(pendingProfileLaunches, (previous) => {
+      if (previous.get(key)?.commandId !== commandId) return previous;
+      const next = new Map(previous);
+      next.delete(key);
+      return next;
+    });
   const initial: ProfileDialogState = { phase: "closed", profiles: [] };
   const state = Atom.make<ProfileDialogState>(initial);
   const set = (next: ProfileDialogState) => registry.set(state, next);
   const get = () => registry.get(state);
   const close = () => {
-    if (get().phase !== "starting") set(initial);
+    const current = get();
+    if (current.phase === "starting") return;
+    if (current.selected) forget(current.selected.commandId);
+    set(initial);
   };
   const open = async () => {
     if (get().phase !== "closed") return;
+    const retry = registry.get(pendingProfileLaunches).get(key);
+    if (retry) {
+      set({ phase: "ready", profiles: [], selected: retry, problem: "launch" });
+      return;
+    }
     const pending = { phase: "loading", profiles: [] } as const;
     set(pending);
     const result = await runAtomCommand(
@@ -197,6 +225,8 @@ export function createProfileDialog(
     const current = get();
     if (current.phase !== "ready" || !current.selected) return;
     const { preview, commandId } = current.selected;
+    const pending = registry.get(pendingProfileLaunches);
+    registry.set(pendingProfileLaunches, new Map(pending).set(key, current.selected));
     set({ phase: "starting", profiles: [], selected: current.selected });
     const result = await runAtomCommand(
       registry,
@@ -218,6 +248,7 @@ export function createProfileDialog(
       set({ ...current, problem: "launch" });
       return;
     }
+    forget(commandId);
     set(initial);
     return result.value.threadId;
   };

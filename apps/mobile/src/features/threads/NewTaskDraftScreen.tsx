@@ -1082,6 +1082,7 @@ export function NewTaskDraftScreen(props: {
     <View className="pb-1">
       {selectedProject &&
       flow.selectedModel &&
+      flow.draftKey &&
       environmentConnected &&
       !isComposerInteractionLocked &&
       selectedEnvironmentServerConfig?.environment.capabilities.agentProfileLaunch === true ? (
@@ -1089,10 +1090,12 @@ export function NewTaskDraftScreen(props: {
           key={JSON.stringify([
             selectedProject.environmentId,
             selectedProject.id,
+            flow.draftKey,
             flow.runtimeMode,
           ])}
           environmentId={selectedProject.environmentId}
           projectId={selectedProject.id}
+          draftKey={flow.draftKey}
           projectRoot={selectedProject.workspaceRoot}
           runtimeMode={flow.runtimeMode}
           modelSelection={flow.selectedModel}

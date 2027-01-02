@@ -26,6 +26,7 @@ export function AgentProfileDialog(props: {
   readonly environmentId: EnvironmentId;
   readonly projectId: ProjectId;
   readonly projectRoot: string;
+  readonly draftKey: string;
   readonly runtimeMode: RuntimeMode;
   readonly readModel: () => ModelSelection;
 }) {
@@ -38,6 +39,7 @@ export function AgentProfileDialog(props: {
       environmentId,
       projectId,
       runtimeMode,
+      draftKey: props.draftKey,
       creationSource: "web",
     }),
   );

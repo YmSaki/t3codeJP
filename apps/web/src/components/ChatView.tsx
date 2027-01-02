@@ -4678,6 +4678,7 @@ export default function ChatView(props: ChatViewProps) {
                                 ])}
                                 environmentId={environmentId}
                                 projectId={activeProject.id}
+                                draftKey={activeThread.id}
                                 projectRoot={activeProject.workspaceRoot}
                                 runtimeMode={runtimeMode}
                                 readModel={() =>
@@ -4786,6 +4787,9 @@ export default function ChatView(props: ChatViewProps) {
                                 providerCatalogKnown={serverConfig !== null}
                                 activeProjectDefaultModelSelection={
                                   activeProjectDefaultModelSelection
+                                }
+                                profileModelSelection={
+                                  serverProjection?.thread.agentProfile?.modelSelection
                                 }
                                 activeThreadModelSelection={composerThreadModelSelection}
                                 activeProjectId={activeProject?.id ?? null}

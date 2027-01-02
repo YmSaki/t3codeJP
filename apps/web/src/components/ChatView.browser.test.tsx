@@ -222,7 +222,22 @@ function hostClockAhead(aheadMs: number): Disposable {
 }
 
 it("requires review before starting a profiled thread and retries the same launch without sending the draft", async () => {
-  const target = threadWithHistory("profile-target", 1);
+  const selection = {
+    instanceId: ProviderInstanceId.make("codex"),
+    model: "gpt-5.4",
+    options: [{ id: "effort", value: "high" }],
+  };
+  const target = {
+    ...threadWithHistory("profile-target", 0, selection),
+    agentProfile: {
+      name: "reviewer",
+      scope: "project" as const,
+      version: 1 as const,
+      driverKind: ProviderDriverKind.make("codex"),
+      instructions: "Review tests before style.",
+      modelSelection: selection,
+    },
+  };
   using _environment = installFakeEnvironment([target], { agentProfileLaunch: true });
   const draftId = DraftId.make("profile-draft");
   useComposerDraftStore
@@ -236,17 +251,7 @@ it("requires review before starting a profiled thread and retries the same launc
     environmentId: ENVIRONMENT_ID,
     projectId: PROJECT_ID,
     revision: "a1",
-    profile: {
-      ...reference,
-      version: 1,
-      instructions: "Review tests before style.",
-      driverKind: "codex",
-      modelSelection: {
-        instanceId: "codex",
-        model: "gpt-5.4",
-        options: [{ id: "effort", value: "high" }],
-      },
-    },
+    profile: target.agentProfile,
   };
   using _list = answerRpc(ORCHESTRATION_V2_WS_METHODS.listAgentProfiles, () =>
     Effect.succeed([{ ...reference, scope: "user" }, reference]),
@@ -255,6 +260,10 @@ it("requires review before starting a profiled thread and retries the same launc
     Effect.succeed(preview),
   );
   const launches: unknown[] = [];
+  using firstSend = holdRpc<OrchestrationV2ThreadLaunchInput>(
+    ORCHESTRATION_V2_WS_METHODS.launchThread,
+    Effect.fail(new LaunchRefused()),
+  );
   using _launch = answerRpc(ORCHESTRATION_V2_WS_METHODS.launchProfileThread, (input) => {
     launches.push(input);
     return launches.length === 1
@@ -280,6 +289,18 @@ it("requires review before starting a profiled thread and retries the same launc
   const confirm = page.getByRole("button", { name: "Confirm and create thread" });
   await userEvent.click(confirm);
   await expect.element(page.getByText(/Could not confirm the launch/)).toBeVisible();
+  await app.router.navigate({ to: `/${ENVIRONMENT_ID}/${target.id}` });
+  await expect.element(confirm).not.toBeInTheDocument();
+  await app.router.navigate({ to: `/draft/${draftId}` });
+  await userEvent.click(page.getByRole("button", { name: "New thread from profile" }));
+  await expect.element(page.getByText(/Could not confirm the launch/)).toBeVisible();
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+    providerModelPreferences: {
+      [selection.instanceId]: { hiddenModels: [selection.model], modelOrder: [] },
+    },
+  });
   await userEvent.click(confirm);
   await vi.waitFor(() =>
     expect(app.router.state.location.pathname).toBe(`/${ENVIRONMENT_ID}/${target.id}`),
@@ -291,6 +312,18 @@ it("requires review before starting a profiled thread and retries the same launc
     modelSelection: preview.profile.modelSelection,
   });
   expect(launches[0]).not.toHaveProperty("initialMessage");
+  await expect.element(editor).toBeVisible();
+  await userEvent.click(editor);
+  await insertText("First review");
+  await userEvent.keyboard("{Enter}");
+  await vi.waitFor(() =>
+    expect(firstSend.calls[0]).toMatchObject({
+      threadId: target.id,
+      reuseExistingThread: true,
+      modelSelection: selection,
+    }),
+  );
+  firstSend.release();
   await app.router.navigate({ to: `/draft/${draftId}` });
   await expect.element(editor).toHaveTextContent("Keep this as a draft");
 });
