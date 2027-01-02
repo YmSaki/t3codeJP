@@ -646,13 +646,15 @@ function ProjectScopeMenu({ value, groups, environments, onChange }: SettingsSco
   const filteredGroups = projectScopeMenuGroups(groups, value);
   return (
     <ScopeMenu
-      ariaLabel={gt`Project scope`}
+      ariaLabel={gt`Workspace scope`}
       icon={selected ? <ProjectFavicon project={selected} className="size-3.5 shrink-0" /> : null}
-      label={selected?.displayName ?? (value.project ? gt`Unavailable project` : gt`All projects`)}
+      label={
+        selected?.displayName ?? (value.project ? gt`Unavailable workspace` : gt`All workspaces`)
+      }
       value={projectAxisValue(value)}
       onChange={(next) => onChange(selectProjectAxis(value, next))}
-      searchLabel={gt`Search projects`}
-      allOption={{ value: ALL_PROJECTS_VALUE, label: gt`All projects` }}
+      searchLabel={gt`Search workspaces`}
+      allOption={{ value: ALL_PROJECTS_VALUE, label: gt`All workspaces` }}
       optionValues={filteredGroups.map((group) => group.projectKey)}
       getOptions={() => {
         const projects = filteredGroups.map((group) => ({

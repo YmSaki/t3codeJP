@@ -53,7 +53,7 @@ export function ThreadProjectPicker(props: {
       },
     });
     if (result._tag === "Failure") {
-      reportProjectFailure(gt`Could not change the workspace.`, result, m);
+      reportProjectFailure(gt`Could not change the working folder.`, result, m);
       return;
     }
     toastManager.add({
@@ -61,7 +61,7 @@ export function ThreadProjectPicker(props: {
       title: gt`Thread moved`,
       description:
         projectId === null
-          ? gt`No project`
+          ? gt`No workspace`
           : readProject(scopeProjectRef(thread.environmentId, projectId))?.title,
     });
   };
@@ -101,7 +101,7 @@ export function ThreadProjectPicker(props: {
         : null;
     },
     runProject: (project) => moveTo(project.id),
-    noProject: current?.isScratch ? null : { title: gt`No project`, run: () => moveTo(null) },
+    noProject: current?.isScratch ? null : { title: gt`No workspace`, run: () => moveTo(null) },
   });
   // Enter confirms a drop, so the project it landed on leads.
   const droppedOnFirst = (item: CommandPaletteActionItem) =>
@@ -113,7 +113,7 @@ export function ThreadProjectPicker(props: {
   );
   const shownGroups = filterCommandPaletteGroups(
     {
-      activeGroups: items.length > 0 ? [{ value: "projects", label: gt`Projects`, items }] : [],
+      activeGroups: items.length > 0 ? [{ value: "projects", label: gt`Workspaces`, items }] : [],
       query,
       isInSubmenu: true,
       projectSearchItems: [],
@@ -125,7 +125,7 @@ export function ThreadProjectPicker(props: {
   const shown = shownGroups.flatMap((group) => group.items);
   // Kept rows never re-trigger the primitive's auto-highlight event, so default to the first row.
   const active = shown.find((item) => item.value === highlighted) ?? shown[0];
-  const label = gt`Move to project…`;
+  const label = gt`Move to workspace…`;
 
   return (
     <CommandDialog open onOpenChange={(open) => !open && props.onClose()}>
@@ -175,7 +175,7 @@ export function ThreadProjectPicker(props: {
               props.onClose();
               void item.run();
             }}
-            emptyStateMessage={gt`No matching projects.`}
+            emptyStateMessage={gt`No matching workspaces.`}
           />
         </CommandPaletteContent>
       </CommandDialogPopup>

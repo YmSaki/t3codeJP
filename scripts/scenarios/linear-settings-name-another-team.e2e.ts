@@ -43,7 +43,7 @@ test(
       await browser.locator('input[id^="issue-tracker-linear-"]').fill("lin_api_scenario");
       await browser.keyboard.press("Enter");
       await expect(
-        screen.getByText("Pick one or more Linear teams for each project", { exact: false }),
+        screen.getByText("Pick one or more Linear teams for each workspace", { exact: false }),
       ).toBeVisible();
       await app.screenshot("linear-projects");
 

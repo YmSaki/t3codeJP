@@ -82,7 +82,11 @@ export function usePmDraftSessionBanner(input: {
   if (session === null) return null;
 
   const project =
-    input.project === null ? null : input.project.isScratch ? gt`No project` : input.project.title;
+    input.project === null
+      ? null
+      : input.project.isScratch
+        ? gt`No workspace`
+        : input.project.title;
   const environment = input.environmentLabel;
   const description =
     project === null

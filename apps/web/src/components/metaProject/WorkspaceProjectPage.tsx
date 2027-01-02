@@ -90,7 +90,7 @@ export function WorkspaceProjectPage({ projectRef }: { readonly projectRef: Scop
           </p>
         ) : !available ? (
           <p role="status">
-            <T>Project unavailable</T>
+            <T>Workspace unavailable</T>
           </p>
         ) : null}
         <h2 className="text-sm font-medium">

@@ -469,7 +469,7 @@ it.each([
         await expect
           .element(
             page.getByText(
-              "The selected machine cannot resolve this PM workspace. Choose a machine where the workspace has projects. Your draft has been kept.",
+              "The selected machine cannot resolve this PM project. Choose a machine where the project has workspaces. Your draft has been kept.",
             ),
           )
           .toBeVisible();

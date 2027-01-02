@@ -52,7 +52,7 @@ Muse Code reads native session history, including child sessions, from the home 
 configured Muse CLI. Its environment settings, including `XDG_DATA_HOME`, apply. Models without
 known prices still contribute tokens and appear as unpriced; set custom prices to estimate their cost.
 Use absolute paths or `~/` paths in the account's environment settings; relative environment paths
-depend on each project's working directory and cannot be reliably discovered by Usage. Accounts
+depend on each workspace's working directory and cannot be reliably discovered by Usage. Accounts
 sharing a history directory count once.
 
 The server saves its first hostname in `<T3 home>/usage-host-id`, so a recreated container keeps

@@ -54,7 +54,7 @@ const reasonMessages: Partial<Record<string, string>> = {
 const scopeMessages: Partial<Record<string, string | import("gt-react").Msg>> = {
   message: msg({ context: "scope of an import diagnostic" })`Message`,
   part: msg("Message part"),
-  rules: msg({ context: "scope of an import diagnostic" })`Project rules`,
+  rules: msg({ context: "scope of an import diagnostic" })`Workspace rules`,
   session: msg("Session"),
   sqlite: msg("SQLite database"),
   transcript: msg("Transcript"),

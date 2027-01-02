@@ -287,7 +287,7 @@ export function RepoMonitorDryRunAndLogs({
 
         {projectId === null ? (
           <p className="text-xs text-muted-foreground">
-            {gt`Select a project to execute a dry run.`}
+            {gt`Select a workspace to execute a dry run.`}
           </p>
         ) : null}
 

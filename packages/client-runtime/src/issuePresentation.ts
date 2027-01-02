@@ -80,10 +80,12 @@ export function issueWriteAccess(detail: IssueDetail, canWrite: boolean, resolve
       : detail.readOnlyReason === "scope-unverified"
         ? resolve(
             msg(
-              "This issue's repository could not be matched to its project, so it is read-only here. Refresh to try again.",
+              "This issue's repository could not be matched to its workspace, so it is read-only here. Refresh to try again.",
             ),
           )
-        : resolve(msg("This issue is outside every project's own scope, so it is read-only here."));
+        : resolve(
+            msg("This issue is outside every workspace's own scope, so it is read-only here."),
+          );
   const may = (capability: boolean, permission: boolean) =>
     blocked === null && capability && permission;
   const comment = may(detail.capabilities.comment, detail.viewerPermissions.comment);

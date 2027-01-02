@@ -735,7 +735,7 @@ export function buildProjectGroups<TProject extends EnvironmentProject>(
       key,
       label:
         (input.groupScratchProjects && representative.isScratch
-          ? resolve(msg("No project"))
+          ? resolve(msg("No workspace"))
           : scratchProjectDefaultLabel(representative, resolve)) ??
         (members.length > 1
           ? deriveProjectGroupLabel({

@@ -692,14 +692,14 @@ export function describeProviderInstance(
     enablementNote:
       enablement.projectDenial === "no-checkout"
         ? resolve(
-            msg`The selected project has no checkout on ${{ environment: config.environment.label }}.`,
+            msg`The selected workspace has no checkout on ${{ environment: config.environment.label }}.`,
           )
         : enablement.projectDenial === "unsupported"
           ? resolve(msg("This environment does not support this setting. Update T3 Code on it."))
           : enablement.mixed
-            ? resolve(msg("On in some of this project's checkouts, off in others."))
+            ? resolve(msg("On in some of this workspace's checkouts, off in others."))
             : enablement.overridden
-              ? resolve(msg("Overridden for this project"))
+              ? resolve(msg("Overridden for this workspace"))
               : undefined,
     summary: getProviderInstanceSummary(provider, enablement.enabled || enablement.mixed, resolve),
     versionLabel: installedProviderVersion(provider),

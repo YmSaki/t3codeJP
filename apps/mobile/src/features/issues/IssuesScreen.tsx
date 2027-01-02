@@ -309,7 +309,7 @@ export function IssuesScreen(
   const projectMenuActions = (prefix?: string) => [
     {
       id: prefix ? `${prefix}:all` : "all",
-      title: gt`All projects`,
+      title: gt`All workspaces`,
       state: project === null ? ("on" as const) : ("off" as const),
     },
     ...orderedProjects.map((candidate) => {
@@ -351,7 +351,7 @@ export function IssuesScreen(
             },
             {
               id: "project",
-              title: selectedProject?.title ?? gt({ context: "filter menu" })`Project`,
+              title: selectedProject?.title ?? gt({ context: "filter menu" })`Workspace`,
               subactions: projectMenuActions("project"),
             },
             {
@@ -516,9 +516,9 @@ export function IssuesScreen(
                 }}
               />
               <ListFilterMenu
-                label={selectedProject?.title ?? gt({ context: "filter menu" })`Project`}
+                label={selectedProject?.title ?? gt({ context: "filter menu" })`Workspace`}
                 active={project !== null}
-                accessibilityLabel={gt`Filter by project`}
+                accessibilityLabel={gt`Filter by workspace`}
                 actions={projectMenuActions()}
                 onSelect={(id) => {
                   selectProjectChoice(id);
@@ -632,11 +632,11 @@ export function IssuesScreen(
                 detail={
                   list.error ??
                   (scopedConnected.length > 0
-                    ? gt`Issues from your environments' projects appear here.`
+                    ? gt`Issues from your environments' workspaces appear here.`
                     : scopedCapable.length > 0
                       ? gt`Reconnect to load issues.`
                       : project !== null && connected.length > 0
-                        ? gt`Issues from your environments' projects appear here.`
+                        ? gt`Issues from your environments' workspaces appear here.`
                         : capable.length > 0
                           ? gt`Reconnect to load issues.`
                           : environments.length > 0

@@ -671,7 +671,7 @@ const permissionLock = (environment: ToolsEnvironment): ToolLock | null =>
 
 const scopeLock = (projectSelected: boolean): ToolLock | null =>
   projectSelected
-    ? msg("These servers apply to the whole environment. Select All projects to change them.")
+    ? msg("These servers apply to the whole environment. Select All workspaces to change them.")
     : null;
 
 /** Why T3's config for this cell can't be changed, or null when it can. */

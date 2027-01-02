@@ -5,7 +5,7 @@ import { page } from "vite-plus/test/browser";
 import { render } from "../../../test/render";
 import { ComposerCommandMenu } from "./ComposerCommandMenu";
 
-const UNAVAILABLE = "Pull requests are not available for this project.";
+const UNAVAILABLE = "Pull requests are not available for this workspace.";
 
 function Composer() {
   const composerFormRef = useRef<HTMLFormElement>(null);

@@ -125,8 +125,8 @@ export function SidebarProjectScopeMenu({
 
   const projectLabel =
     scopedProjectGroups.length > 0
-      ? gt`Projects: ${{ projects: scopedProjectGroups.map((project) => project.displayName).join(", ") }}`
-      : gt`Projects`;
+      ? gt`Workspaces: ${{ projects: scopedProjectGroups.map((project) => project.displayName).join(", ") }}`
+      : gt`Workspaces`;
   const [menuState, dispatchMenu] = useReducer(reduceSidebarProjectScopeMenuState, {
     open: false,
     query: "",
@@ -182,8 +182,8 @@ export function SidebarProjectScopeMenu({
         });
 
   const labelForKey = (key: string) => {
-    if (key === ADD_PROJECT_SCOPE_ITEM_VALUE) return gt`Add project`;
-    if (key === ALL_PROJECTS_SCOPE_VALUE) return gt`All projects`;
+    if (key === ADD_PROJECT_SCOPE_ITEM_VALUE) return gt`Add workspace`;
+    if (key === ALL_PROJECTS_SCOPE_VALUE) return gt`All workspaces`;
     return projectGroupByScopeKey.get(key)?.displayName ?? key;
   };
 
@@ -322,7 +322,7 @@ export function SidebarProjectScopeMenu({
       {/* Refocusing the trigger after a pointer close shows its focus ring and opens its tooltip. */}
       <ComboboxPopup
         maxHeight={showEnvironmentFilter ? "available" : "default"}
-        aria-label={gt`Projects`}
+        aria-label={gt`Workspaces`}
         align="start"
         collisionAvoidance={{ side: "flip", align: "shift" }}
         className="w-[min(18rem,var(--available-width))] overflow-hidden"
@@ -330,8 +330,8 @@ export function SidebarProjectScopeMenu({
         render={<TooltipScrollDismissArea holdPositionOnExit />}
       >
         <ComboboxSearchInput
-          aria-label={gt`Search projects`}
-          placeholder={gt`Search projects...`}
+          aria-label={gt`Search workspaces`}
+          placeholder={gt`Search workspaces...`}
           value={menuState.query}
           onKeyDown={(event) => {
             if (event.defaultPrevented || event.nativeEvent.isComposing || event.keyCode === 229) {
@@ -370,7 +370,7 @@ export function SidebarProjectScopeMenu({
           }}
         />
         <ComboboxEmpty>
-          <T>No matching projects.</T>
+          <T>No matching workspaces.</T>
         </ComboboxEmpty>
         <VirtualizedComboboxList
           items={filteredKeys}
@@ -379,7 +379,7 @@ export function SidebarProjectScopeMenu({
           initialSelectedIndex={initialSelectedIndex}
           searchQuery={menuState.query}
           aria-multiselectable
-          aria-label={gt`Projects`}
+          aria-label={gt`Workspaces`}
           renderItem={(key, index) => {
             const label = labelForKey(key);
             if (key === ADD_PROJECT_SCOPE_ITEM_VALUE) {
@@ -463,7 +463,7 @@ export function SidebarProjectScopeMenu({
                         variant="ghost-muted"
                         tabIndex={-1}
                         aria-hidden="true"
-                        title={gt`Project settings for ${{ project: project.displayName }}`}
+                        title={gt`Workspace settings for ${{ project: project.displayName }}`}
                         onPointerDown={(event) => event.stopPropagation()}
                         onClick={(event) => {
                           handleProjectSettings(event, project);

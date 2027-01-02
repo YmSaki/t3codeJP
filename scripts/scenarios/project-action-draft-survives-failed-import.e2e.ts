@@ -65,7 +65,7 @@ test(
     });
 
     await t3.open(thread);
-    const actions = screen.getByRole("button", "Choose project action", { exact: true });
+    const actions = screen.getByRole("button", "Choose workspace action", { exact: true });
     await actions.tap();
     await screen.getByRole("menuitem", /Shared build/).tap();
     await browser.evaluate(async () => {
@@ -74,7 +74,7 @@ test(
     });
 
     await actions.tap();
-    await screen.getByRole("menuitem", "Add project script", { exact: true }).tap();
+    await screen.getByRole("menuitem", "Add workspace script", { exact: true }).tap();
     const draftName = "My local check";
     await browser.locator("#script-name").fill(draftName);
     await browser.locator("#script-command").fill("echo local");

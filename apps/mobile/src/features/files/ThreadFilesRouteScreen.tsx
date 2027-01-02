@@ -465,7 +465,7 @@ function FilesUnavailable({
         <View className="flex-1 items-center justify-center px-6">
           <EmptyState
             title={title ?? gt`Files unavailable`}
-            detail={detail ?? gt`This thread does not have an active workspace path.`}
+            detail={detail ?? gt`This thread does not have an active working folder path.`}
           />
         </View>
       </ScreenContent>

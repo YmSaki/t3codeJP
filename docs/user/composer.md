@@ -39,7 +39,7 @@ it. Very large code blocks are shown without syntax highlighting.
 
 ## Attach files
 
-Open **+** in the composer to attach files or reference a folder in the current workspace.
+Open **+** in the composer to attach files or reference a folder in the current working folder.
 A folder reference gives the agent its path on the machine running the thread.
 
 Attach up to 100 files per message. Each image can be up to 10 MiB, with at most
@@ -148,7 +148,7 @@ Select the model name in the composer to adjust the current model's reasoning le
 Select the model name again in that panel to open the model picker.
 
 T3 Code remembers your provider, model, and model options for new threads. A
-project's configured model takes precedence; resetting that project setting
+workspace's configured model takes precedence; resetting that workspace setting
 returns to the remembered selection.
 
 Leaving reasoning level or service tier unset uses the provider's own configuration.
@@ -202,14 +202,14 @@ threads follow it after they restart. Suggestions show on web and desktop.
 
 On web and desktop, choose **Edit from here** beneath a sent message to rewind
 the conversation to before that message. Choose **Revert and keep changes** to
-leave workspace files as they are, or **Revert files too** to put the workspace back
+leave files in the working folder as they are, or **Revert files too** to put the working folder back
 to its checkpoint from before that message. That also undoes edits you made yourself.
 File restore is only offered for threads running in a worktree, and it is
 refused when another thread or agent session also uses that directory, a folder
 inside it, or a folder that contains it, since
 restoring would erase their changes. Completed subagents belonging to the reverting
 thread do not block restoring that same worktree, provided they have no queued or
-active work, pending requests, or background tasks. A thread that works in the project
+active work, pending requests, or background tasks. A thread that works in the workspace
 directory rewinds the conversation only. The selected prompt and its attachments return to the composer for editing and
 resending. Any unsent draft stays above the restored prompt.
 
@@ -331,7 +331,7 @@ installed in the environment where the thread runs.
 
 The logo at the right of a skill or plugin identifies its provider. With another
 provider selected, you can choose a Codex, Claude Code, Antigravity, Cursor, Grok,
-or OpenCode skill from the same project's `@` menu. Sending the message runs that
+or OpenCode skill from the same workspace's `@` menu. Sending the message runs that
 skill in a child thread using its own provider and returns the result to the
 parent conversation. OpenCode skills can run this way only with OpenCode 2.x;
 sending an OpenCode 1.x skill this way shows an error and starts no child thread.
@@ -415,12 +415,12 @@ its brief details. Select a terminal excerpt to open its captured output, or sel
 comment, picked element, or preview annotation to open its full details. Chips read as "Terminal
 excerpt, Terminal 1 lines 3-4" and similar to screen readers.
 
-Type `@` and part of a project name to insert its folder path. Projects on the thread’s machine appear with their full paths, even outside the workspace. The thread keeps its workspace and the agent’s file permissions still apply.
+Type `@` and part of a workspace name to insert its folder path. Workspaces on the thread’s machine appear with their full paths, even outside the working folder. The thread keeps its working folder and the agent’s file permissions still apply.
 
 A pull request appears as its icon and number. Its color reflects whether it was open, draft,
 merged, or closed when it was attached. Select it to inspect the captured title and branches,
 then choose **Open pull request** to visit the pull request. On web and desktop, type `#` to browse the newest
-pull requests in the current project's repository. Pull requests linked to the thread are included
+pull requests in the current workspace's repository. Pull requests linked to the thread are included
 from any repository and listed first, after any exact number match. Continue typing digits to filter the recent list
 by any part of its pull request numbers. A complete number is also resolved directly, even when that
 pull request is older than the recent list. Type a single word after `#` to search pull requests in
@@ -477,7 +477,7 @@ in the header. To reuse a file, image or video from a message, select **Add to c
 preview. It goes into your current draft. Enter PDF passwords in the preview. The built-in
 reader asks again when you reopen the PDF. Some browsers use their own PDF viewer.
 
-On mobile, documents open in the same file screen as workspace files. Its menu holds
+On mobile, documents open in the same file screen as files in the working folder. Its menu holds
 **Copy contents**, **Save or share** and **Open in file viewer**. Pictures, videos and PDFs
 keep their native viewers, and
 other document formats such as Word or Pages open in the device's own viewer when it has one.
@@ -502,13 +502,13 @@ touch and hold an image or video thumbnail and choose **Save or share**. On iOS,
 return to the thumbnail to open this menu after watching a full-screen video.
 
 File links refer to the environment's machine, including when you connect remotely.
-Previews use the original file, even outside the workspace. Moving or deleting it
+Previews use the original file, even outside the working folder. Moving or deleting it
 can break the preview, so save a copy if you need to keep it.
 
-## Files outside the workspace
+## Files outside the working folder
 
-Follow an agent's file link to read a report or other file outside the workspace.
-These files open read-only. An HTML file outside the workspace cannot load scripts,
+Follow an agent's file link to read a report or other file outside the working folder.
+These files open read-only. An HTML file outside the working folder cannot load scripts,
 styles, or images from neighboring files.
 
 ## HTML and PDF files in the file viewer

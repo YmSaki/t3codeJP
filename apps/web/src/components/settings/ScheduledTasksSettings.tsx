@@ -214,7 +214,7 @@ const WEEKDAY_SHORT = [
 
 const WORKSPACE_MODE_LABELS: Record<WorkspaceMode, string> = {
   worktree: msg("Create a new worktree"),
-  root: msg("Use the project checkout"),
+  root: msg("Use the workspace checkout"),
   existing_worktree: msg("Use a specific checkout"),
 };
 
@@ -716,7 +716,7 @@ function ScheduledTaskEnvironmentList({
         {taskId && linkedState?.tasks && linkedState.error === null && !linkedTask ? (
           <SettingsRow
             title={gt`Task unavailable`}
-            description={gt`This task was deleted or belongs to a different project. Check your project filter.`}
+            description={gt`This task was deleted or belongs to a different workspace. Check your workspace filter.`}
             role="status"
           />
         ) : null}
@@ -724,7 +724,7 @@ function ScheduledTaskEnvironmentList({
         {empty ? (
           <SettingsRow
             title={gt`No scheduled tasks`}
-            description={gt`No tasks match this environment and project selection.`}
+            description={gt`No tasks match this environment and workspace selection.`}
           />
         ) : null}
         {Object.entries(summaries).map(([label, entries]) => {
@@ -831,21 +831,21 @@ function ScheduledTaskEnvironmentSection({
             {taskId && !linkedTask ? (
               <SettingsRow
                 title={gt`Task unavailable`}
-                description={gt`This task was deleted or belongs to a different project. Check your project filter.`}
+                description={gt`This task was deleted or belongs to a different workspace. Check your workspace filter.`}
                 role="status"
               />
             ) : null}
             {tasks.length === 0 && hasAnyTask ? (
               <SettingsRow
                 title={gt`No scheduled tasks`}
-                description={gt`No tasks match this environment and project selection.`}
+                description={gt`No tasks match this environment and workspace selection.`}
               />
             ) : tasks.length === 0 ? (
               <PageEmptyState
                 className="py-8"
                 icon={<CalendarClockIcon />}
                 title={gt`No scheduled tasks yet`}
-                description={gt`A task runs a prompt on a schedule, in a project checkout or a new worktree, and shows up in the sidebar as a thread when it runs.`}
+                description={gt`A task runs a prompt on a schedule, in a workspace checkout or a new worktree, and shows up in the sidebar as a thread when it runs.`}
               />
             ) : (
               tasks.map((task) => (
@@ -919,8 +919,8 @@ function ScheduledTaskRunTiles() {
       />
       <PageEmptyTile
         icon={<GitBranchIcon />}
-        title={gt`In its workspace`}
-        description={gt`A project checkout or a fresh worktree, with the model you chose.`}
+        title={gt`In its working folder`}
+        description={gt`A workspace checkout or a fresh worktree, with the model you chose.`}
       />
       <PageEmptyTile
         icon={<MessageSquareIcon />}
@@ -1594,13 +1594,13 @@ function ScheduledTaskDestination({
   };
   const detail =
     threadMode === "new_thread"
-      ? gt`Each run starts a new thread with the workspace and model below.`
+      ? gt`Each run starts a new thread with the working folder and model below.`
       : ref === null
         ? threadMode === "continue"
-          ? gt`The first run starts a thread with the workspace and model below. Later runs continue that conversation.`
-          : gt`The first run starts a thread with the workspace and model below. Later runs post there, each in a fresh session without earlier runs' context.`
+          ? gt`The first run starts a thread with the working folder and model below. Later runs continue that conversation.`
+          : gt`The first run starts a thread with the working folder and model below. Later runs post there, each in a fresh session without earlier runs' context.`
         : threadMode === "continue"
-          ? gt`Each run continues this conversation, in its workspace and with its current model.`
+          ? gt`Each run continues this conversation, in its working folder and with its current model.`
           : gt`Each run starts a fresh session in this thread, without earlier runs' context.`;
   return (
     <Field label={gt`Destination`} htmlFor="scheduled-task-destination">
@@ -1854,7 +1854,10 @@ function ScheduledTaskEditorForm({
       !projects.some((project) => project.id === selectedProjectId) ||
       selection === null
     ) {
-      reportFailure(gt`Scheduled task is incomplete`, gt`Add a title, prompt, project, and model.`);
+      reportFailure(
+        gt`Scheduled task is incomplete`,
+        gt`Add a title, prompt, workspace, and model.`,
+      );
       return;
     }
     const sendWebhookSettings = cannotInheritWebhookSettings(
@@ -2115,7 +2118,7 @@ function ScheduledTaskEditorForm({
           ) : null}
 
           <div className="grid gap-3 sm:grid-cols-2">
-            <Field label={gt`Project`} htmlFor="scheduled-task-project">
+            <Field label={gt`Workspace`} htmlFor="scheduled-task-project">
               <Select
                 value={selectedProjectId}
                 onValueChange={(projectId) =>
@@ -2124,7 +2127,7 @@ function ScheduledTaskEditorForm({
               >
                 <SelectTrigger size="sm" id="scheduled-task-project">
                   <SelectValue
-                    placeholder={gt`Select a project`}
+                    placeholder={gt`Select a workspace`}
                     dir={selectedProject ? textDirection(selectedProject.title) : undefined}
                   >
                     {selectedProject?.title}
@@ -2155,7 +2158,7 @@ function ScheduledTaskEditorForm({
               </Select>
             </Field>
 
-            <Field label={gt`Workspace`} htmlFor="scheduled-task-workspace">
+            <Field label={gt`Working folder`} htmlFor="scheduled-task-workspace">
               <Select
                 value={draft.workspaceMode}
                 onValueChange={(value) =>
@@ -2170,7 +2173,7 @@ function ScheduledTaskEditorForm({
                     <T>Create a new worktree</T>
                   </SelectItem>
                   <SelectItem value="root">
-                    <T>Use the project checkout</T>
+                    <T>Use the workspace checkout</T>
                   </SelectItem>
                   <SelectItem value="existing_worktree">
                     <T>Use a specific checkout</T>

@@ -255,7 +255,7 @@ function useSettingsIndexSections(): SettingsListSection[] {
           representative: scopedProjectMembers[0]!,
           members: scopedProjectMembers,
         })
-      : (selectedProject?.label ?? gt`Unavailable project`);
+      : (selectedProject?.label ?? gt`Unavailable workspace`);
   const page = (
     target: SettingsPageTarget,
     icon: SettingsListRow["icon"],
@@ -294,7 +294,7 @@ function useSettingsIndexSections(): SettingsListSection[] {
         page(
           "SettingsProjectOverview",
           "folder",
-          gt`Projects`,
+          gt`Workspaces`,
           selectedProjectKey !== null ? { value: projectLabel } : undefined,
         ),
         serverPage(

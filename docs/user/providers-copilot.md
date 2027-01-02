@@ -25,13 +25,13 @@ Run the [GitHub Copilot CLI](https://docs.github.com/en/copilot/how-tos/copilot-
 - **Models**: Listed from your Copilot account. **Copilot Fusion** lets Copilot choose models for each task, at the **Effort Level** you pick from those in your plan. Accounts without Fusion see **Auto** instead. Models your organization has turned off are hidden. What GitHub says about a model, such as how long its maker keeps your data or when it retires, shows under its name.
 - **Your own models**: Models you add to the Copilot CLI's `providers.json` on the server machine appear too, as `provider/model`. Refresh the provider's status after you edit the file. A model you set with the CLI's `COPILOT_PROVIDER_*` variables appears as `custom/model`, and replaces the ones in `providers.json` as it does in the CLI. Add them in the instance's **Environment variables**, or set them for the server. Your own models work without signing in to GitHub.
 - **Context window**: Models use their larger window when it costs the same per token as the standard one. Where it costs more, T3 Code uses it only when you pick it.
-- **Custom agents**: Your own Copilot agents and those in the project's `.github/agents` appear under **Agent** in the model picker. The thread keeps the model you picked, even if the agent names another one.
+- **Custom agents**: Your own Copilot agents and those in the workspace's `.github/agents` appear under **Agent** in the model picker. The thread keeps the model you picked, even if the agent names another one.
 - **Usage** shows your allowances under **Limits**. Turn on **Show in Usage** for GitHub Copilot to see **Tokens** and **Cost** from local Copilot sessions, including CLI sessions and subagents. Forked conversations count shared calls once. Cost estimates use API prices and can differ from the credits or premium requests charged to your plan.
 - T3 Code reads individual model calls from `~/.copilot/session-state` on the server, or from `session-state` under `COPILOT_HOME`. Sessions without those records and deleted sessions that were never scanned cannot be counted.
 
 ## Permission modes
 
-- **Supervised**: Asks before edits and commands. Copilot reads files in the workspace, and runs commands it considers read-only, without asking.
+- **Supervised**: Asks before edits and commands. Copilot reads files in the working folder, and runs commands it considers read-only, without asking.
 - **Auto-accept edits**: Accepts edits inside the thread's folders and asks for the rest.
 - **Auto**: Copilot reviews its own actions and asks about the ones it is unsure of.
 - **Full access**: Runs without approval prompts, except for the few actions Copilot still asks about.
@@ -43,7 +43,7 @@ Declining an action does not end the turn. Copilot is told you declined and carr
 T3 Code follows the Copilot CLI's own `settings.json` on the server machine: its sandbox, allowed and blocked URLs, disabled skills, extra skill folders, memory, image generation, and co-author line. Changes apply on the first message you send after the current turn and any background commands and agents finish. Use **Stop** to end that work sooner.
 
 - **Sandbox**: When Copilot needs to run a command outside its sandbox, it asks first, even in **Full access**.
-- **A project's own commands**: Hooks in `.github/hooks`, language servers in `.github/lsp.json`, and MCP servers in the project's agent files run in **Full access**, or in any mode if you have trusted the repository's root folder in the Copilot CLI. Otherwise the project's agents still work, without those servers.
+- **A workspace's own commands**: Hooks in `.github/hooks`, language servers in `.github/lsp.json`, and MCP servers in the workspace's agent files run in **Full access**, or in any mode if you have trusted the repository's root folder in the Copilot CLI. Otherwise the workspace's agents still work, without those servers.
 
 ### Company policies
 

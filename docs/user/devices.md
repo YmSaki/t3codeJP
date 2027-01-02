@@ -7,7 +7,7 @@ yourself. Agents get the same device through `device_*` tools and the
 
 ## Open a device
 
-Open the right panel in a project thread and choose **Device**. On first use,
+Open the right panel in a workspace thread and choose **Device**. On first use,
 the panel walks through three steps: starting the device hub, checking iOS and
 Android support, and choosing whether agents may control devices. Opening the
 panel alone does not download or start anything. If the hub is already
@@ -101,7 +101,7 @@ still-image stream and Android cannot show video, except on Expo Simulators.
 In T3CodeJP desktop, [pair both computers through Official T3 Connect](./remote-access.md)
 and keep them connected. Enable **Use devices** on the Mac and complete its device
 setup with Xcode and an iOS simulator runtime installed. On Windows, look for the
-Mac under **Settings → Devices → Device sources**. In a Windows project thread,
+Mac under **Settings → Devices → Device sources**. In a Windows workspace thread,
 open **+ → Device** and choose **Start** or **Open** under the Mac's name.
 The same pairing works when LAN is the active route. Only the connected computer's
 own simulators and emulators are listed. Builds and app installation stay separate.

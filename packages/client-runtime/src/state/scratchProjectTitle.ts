@@ -7,7 +7,7 @@ import type { EnvironmentProject } from "./models.ts";
 export const SCRATCH_PROJECT_TITLE = "No project";
 
 /**
- * A scratch project still named by the server shows "No project" in the viewer's language.
+ * A scratch project still named by the server shows "No workspace" in the viewer's language.
  * Null for other projects and for a scratch project the user renamed, which keeps its name.
  */
 export function scratchProjectDefaultLabel(
@@ -16,6 +16,6 @@ export function scratchProjectDefaultLabel(
 ): string | null {
   if (project.isScratch !== true) return null;
   return project.hasCustomTitle !== true || project.title === SCRATCH_PROJECT_TITLE
-    ? resolve(msg("No project"))
+    ? resolve(msg("No workspace"))
     : null;
 }

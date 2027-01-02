@@ -130,7 +130,7 @@ export const BranchToolbarEnvModeSelector = memo(function BranchToolbarEnvModeSe
           <ComposerSelectControl
             size="xs"
             className="min-w-0 shrink"
-            aria-label={gt`Workspace`}
+            aria-label={gt`Working folder`}
             data-composer-shortcut="composer.workspace"
             data-composer-context-control
             onMouseDownCapture={stopContextMenuMouseDown}
@@ -163,7 +163,7 @@ export const BranchToolbarEnvModeSelector = memo(function BranchToolbarEnvModeSe
       >
         <SelectGroup>
           <SelectGroupLabel>
-            <T>Workspace</T>
+            <T>Working folder</T>
           </SelectGroupLabel>
           <SelectItem value="local">
             <span className="inline-flex items-center gap-1.5">

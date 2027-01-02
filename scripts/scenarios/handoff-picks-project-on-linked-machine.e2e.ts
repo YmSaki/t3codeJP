@@ -49,8 +49,8 @@ test("A move can choose between projects on a linked machine", WEB, async ({ t3,
     await screen.getByRole("menuitem", "Continue on another machine…").tap();
     await screen.getByText(/Several projects there have this repository/).waitFor();
     await app.screenshot("move-destination-project");
-    await expect(screen.getByRole("combobox", "Choose a project")).toBeVisible();
-    await screen.getByRole("combobox", "Choose a project").tap();
+    await expect(screen.getByRole("combobox", "Choose a workspace")).toBeVisible();
+    await screen.getByRole("combobox", "Choose a workspace").tap();
     await expect(screen.getByRole("option", /^First checkout/)).toBeVisible();
     await screen.getByRole("option", /^Second checkout/).tap();
     await screen.getByRole("button", /^Move to /).tap();

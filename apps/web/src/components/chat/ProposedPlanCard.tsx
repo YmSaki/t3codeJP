@@ -125,8 +125,8 @@ export const ProposedPlanCard = memo(function ProposedPlanCard({
       toastManager.add(
         stackedThreadToast({
           type: "error",
-          title: gt`Workspace path is unavailable`,
-          description: gt`This thread does not have a workspace path to save into.`,
+          title: gt`Working folder path is unavailable`,
+          description: gt`This thread does not have a working folder path to save into.`,
         }),
       );
       return;
@@ -142,7 +142,7 @@ export const ProposedPlanCard = memo(function ProposedPlanCard({
     if (!relativePath) {
       toastManager.add({
         type: "warning",
-        title: gt`Enter a workspace path`,
+        title: gt`Enter a path in the working folder`,
       });
       return;
     }
@@ -163,7 +163,7 @@ export const ProposedPlanCard = memo(function ProposedPlanCard({
         setIsSaveDialogOpen(false);
         toastManager.add({
           type: "success",
-          title: gt`Plan saved to workspace`,
+          title: gt`Plan saved to working folder`,
           description: result.value.relativePath,
         });
         return;
@@ -213,7 +213,7 @@ export const ProposedPlanCard = memo(function ProposedPlanCard({
               onClick={openSaveDialog}
               disabled={!canWriteFiles || !workspaceRoot || isSavingToWorkspace}
             >
-              <T>Save to workspace</T>
+              <T>Save to working folder</T>
             </MenuItem>
           </MenuPopup>
         </Menu>
@@ -327,7 +327,7 @@ function SavePlanToWorkspaceForm({
     >
       <DialogHeader>
         <DialogTitle>
-          <T>Save plan to workspace</T>
+          <T>Save plan to working folder</T>
         </DialogTitle>
         <DialogDescription>
           {workspaceRoot !== undefined ? (
@@ -340,7 +340,7 @@ function SavePlanToWorkspaceForm({
             </T>
           ) : (
             <T>
-              Enter a path relative to <code>the workspace</code>.
+              Enter a path relative to <code>the working folder</code>.
             </T>
           )}
         </DialogDescription>
@@ -348,7 +348,7 @@ function SavePlanToWorkspaceForm({
       <DialogPanel>
         <label htmlFor={savePathInputId} className="grid gap-1.5">
           <span className="text-xs font-medium text-foreground">
-            <T>Workspace path</T>
+            <T>Working folder path</T>
           </span>
           <Input
             id={savePathInputId}

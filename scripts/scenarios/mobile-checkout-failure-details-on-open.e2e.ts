@@ -39,7 +39,9 @@ test(
       ),
     );
     await screen.getByText("Review the demo", { exact: false }).first().tap({ timeout: 10_000 });
-    await screen.getByRole("button", "Retry workspace preparation").waitFor({ timeout: 30_000 });
+    await screen
+      .getByRole("button", "Retry working folder preparation")
+      .waitFor({ timeout: 30_000 });
     await app.screenshot("checkout-failure-on-open");
     await expect(screen.getByText("Worktree setup failed", { exact: false }).first()).toBeVisible();
   },

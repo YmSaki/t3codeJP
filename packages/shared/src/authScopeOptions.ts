@@ -84,7 +84,7 @@ export const AUTH_SCOPE_OPTIONS: ReadonlyArray<{
   {
     scope: AuthFilesystemWriteScope,
     title: msg("Write files"),
-    description: msg("Edit workspace files and save plans to disk."),
+    description: msg("Edit working folder files and save plans to disk."),
   },
   {
     scope: AuthAccessReadScope,

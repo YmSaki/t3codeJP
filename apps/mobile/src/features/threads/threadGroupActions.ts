@@ -114,7 +114,7 @@ export function addThreadToNewGroup(input: Thread, m: M) {
   if (!canChange([thread], m)) return;
   Dialog.prompt({
     title: m(msg("New group")),
-    message: m(msg("Threads in a group list together, also across projects and machines.")),
+    message: m(msg("Threads in a group list together, also across workspaces and machines.")),
     placeholder: m(msg("Group name")),
     initialValue: "",
     confirmText: m(msg({ context: "verb, creates a thread group" })`Create`),

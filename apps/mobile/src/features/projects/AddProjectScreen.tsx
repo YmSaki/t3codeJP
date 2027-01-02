@@ -555,7 +555,7 @@ function EmptyEnvironmentState() {
     <View className="items-center gap-3 rounded-2xl bg-grouped-card px-5 py-8">
       <Text className="text-center text-lg font-t3-bold">{gt`Environment unavailable`}</Text>
       <Text className="text-center text-sm leading-normal text-foreground-muted">
-        {gt`Start or reconnect an environment before adding a project.`}
+        {gt`Start or reconnect an environment before adding a workspace.`}
       </Text>
       <View className="mt-1">
         <Button
@@ -653,7 +653,7 @@ export function AddProjectSourceScreen(props: { readonly environmentId?: string 
   const gt = useGT();
 
   return (
-    <AddProjectShell title={gt`Add project`}>
+    <AddProjectShell title={gt`Add workspace`}>
       {selectedEnvironment === null ? <EmptyEnvironmentState /> : null}
 
       {environmentOptions.length > 1 || (selectedEnvironment !== null && !isConnected) ? (
@@ -697,7 +697,7 @@ export function AddProjectSourceScreen(props: { readonly environmentId?: string 
           <ListSection>
             {selectedEnvironment.newProjectsRoot !== null ? (
               <ListRow
-                title={gt`New project`}
+                title={gt`New workspace`}
                 subtitle={gt`Start a new Git repository from a name`}
                 disabled={!isConnected}
                 icon={
@@ -723,7 +723,7 @@ export function AddProjectSourceScreen(props: { readonly environmentId?: string 
               subtitle={
                 canCreateProject
                   ? gt`Browse a folder on disk`
-                  : gt`This connection cannot add projects.`
+                  : gt`This connection cannot add workspaces.`
               }
               icon={
                 <SymbolView
@@ -759,7 +759,7 @@ export function AddProjectSourceScreen(props: { readonly environmentId?: string 
                 ready={canCloneProject && readiness(candidate).ready}
                 hint={
                   !canCloneProject
-                    ? gt`This connection cannot clone projects.`
+                    ? gt`This connection cannot clone workspaces.`
                     : readiness(candidate).ready
                       ? addProjectRemoteSourcePathHint(candidate, messages)
                       : (readiness(candidate).hint ?? "")
@@ -883,7 +883,7 @@ function useOpenExistingProject(environment: EnvironmentOption | null) {
         })
       )._tag === "Success";
     Dialog.alert(
-      m(msg("Project already exists")),
+      m(msg("Workspace already exists")),
       unarchived
         ? existing.title
         : m(msg`${{ title: existing.title }} is still archived. Try again later.`),
@@ -924,9 +924,9 @@ function useCreateProject(environment: EnvironmentOption | null) {
       !readEnvironmentScope(environment.environmentId, AuthOrchestrationOperateScope)
     ) {
       Dialog.alert(
-        m(msg("Project not added")),
+        m(msg("Workspace not added")),
         m(
-          msg`This connection cannot add projects right now. Any existing files remain at ${{ path: workspaceRoot }}.`,
+          msg`This connection cannot add workspaces right now. Any existing files remain at ${{ path: workspaceRoot }}.`,
         ),
       );
       return;
@@ -957,10 +957,10 @@ function useCreateProject(environment: EnvironmentOption | null) {
     );
     if (project === null) {
       Dialog.alert(
-        m(msg("Project added")),
+        m(msg("Workspace added")),
         m(
           msg(
-            "The project was created but has not reached this device yet. It will appear in the project list once the connection catches up.",
+            "The workspace was created but has not reached this device yet. It will appear in the workspace list once the connection catches up.",
           ),
         ),
       );
@@ -1390,7 +1390,7 @@ export function AddProjectNewScreen(props: { readonly environmentId?: string | s
       setError(
         m(
           msg(
-            "The project was created but has not reached this device yet. It will appear in the project list once the connection catches up.",
+            "The workspace was created but has not reached this device yet. It will appear in the workspace list once the connection catches up.",
           ),
         ),
       );
@@ -1407,7 +1407,7 @@ export function AddProjectNewScreen(props: { readonly environmentId?: string | s
   };
 
   return (
-    <AddProjectShell title={gt`New project`}>
+    <AddProjectShell title={gt`New workspace`}>
       {error ? <ErrorBanner message={error} /> : null}
       {environment ? (
         <>
@@ -1417,7 +1417,7 @@ export function AddProjectNewScreen(props: { readonly environmentId?: string | s
             onChangeText={setName}
             autoCorrect={false}
             autoFocus
-            placeholder={gt`Project name`}
+            placeholder={gt`Workspace name`}
             returnKeyType="done"
             onSubmitEditing={() => void submit()}
           />
@@ -1493,14 +1493,14 @@ export function AddProjectNewScreen(props: { readonly environmentId?: string | s
             </ListSection>
           ) : null}
           <PrimaryActionButton
-            label={gt`Create project`}
+            label={gt`Create workspace`}
             disabled={isSubmitting || trimmedName.length === 0}
             onPress={() => void submit()}
             loading={isSubmitting}
           />
           <ListSection>
             <ListRow
-              title={gt`Add existing project`}
+              title={gt`Add existing workspace`}
               subtitle={gt`Open a folder or clone a repository`}
               icon={
                 <SymbolView
@@ -1603,9 +1603,9 @@ export function AddProjectLocalFolderScreen(props: {
     <AddProjectShell
       title={
         workspace?.mode === "project-directory"
-          ? gt`Change project folder`
+          ? gt`Change workspace folder`
           : workspace?.mode === "directory"
-            ? gt`Choose a workspace folder`
+            ? gt`Choose a working folder`
             : gt`Local folder`
       }
     >
@@ -1617,7 +1617,7 @@ export function AddProjectLocalFolderScreen(props: {
               message={
                 workspace
                   ? gt`This connection cannot change threads.`
-                  : gt`This connection cannot add projects.`
+                  : gt`This connection cannot add workspaces.`
               }
             />
           ) : null}
@@ -1626,7 +1626,7 @@ export function AddProjectLocalFolderScreen(props: {
           ) : null}
           <ProjectPathInput value={pathInput} onChangeText={setPathInput} onSubmit={submitPath} />
           <PrimaryActionButton
-            label={workspace ? gt`Use folder` : gt`Add project`}
+            label={workspace ? gt`Use folder` : gt`Add workspace`}
             disabled={
               !canCreateProject ||
               isBrowseNavigating ||
@@ -1803,7 +1803,7 @@ export function AddProjectDestinationScreen(props: {
         setError(
           m(
             msg(
-              "The project was created but has not reached this device yet. It will appear in the project list once the connection catches up.",
+              "The workspace was created but has not reached this device yet. It will appear in the workspace list once the connection catches up.",
             ),
           ),
         );
@@ -1847,8 +1847,8 @@ export function AddProjectDestinationScreen(props: {
               clonedProject
                 ? gt`Move`
                 : props.handoff
-                  ? gt`Add project and move`
-                  : gt`Clone project`
+                  ? gt`Add workspace and move`
+                  : gt`Clone workspace`
             }
             disabled={!canCloneProject || isBrowseNavigating || isSubmitting || !remoteUrl}
             onPress={submitPath}
@@ -1856,7 +1856,7 @@ export function AddProjectDestinationScreen(props: {
           />
           {!canCloneProject ? (
             <Text className="text-sm text-foreground-muted">
-              {gt`This connection cannot clone projects.`}
+              {gt`This connection cannot clone workspaces.`}
             </Text>
           ) : null}
           <FolderBrowser

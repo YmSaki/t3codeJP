@@ -383,7 +383,7 @@ export function RepoMonitorPanel({
       case "target_thread_required":
         return gt`Choose the thread this rule sends to.`;
       case "default_model_required":
-        return gt`This project has no default model, so the rule could not launch a thread. Set a default model in Settings first.`;
+        return gt`This workspace has no default model, so the rule could not launch a thread. Set a default model in Settings first.`;
     }
   };
 
@@ -639,7 +639,7 @@ export function RepoMonitorPanel({
 
   const activeProjectName =
     envProjects.find((p) => p.id === activeProjectId)?.title ??
-    (activeProjectId ? activeProjectId : gt`All projects`);
+    (activeProjectId ? activeProjectId : gt`All workspaces`);
 
   return (
     <div className="space-y-5">

@@ -184,7 +184,7 @@ function EnvironmentCloneToasts({ environmentId }: { environmentId: EnvironmentI
           description: clone.destinationPath,
           timeout: 8_000,
           actionProps: {
-            children: m(msg("Open project")),
+            children: m(msg("Open workspace")),
             onClick: () => {
               silenceProjectCloneToasts(ref);
               closeToast();
@@ -219,7 +219,7 @@ function EnvironmentCloneToasts({ environmentId }: { environmentId: EnvironmentI
         data: {
           ...(cancelled ? { hideCopyButton: true } : {}),
           secondaryActionProps: {
-            children: m(msg("Remove project")),
+            children: m(msg("Remove workspace")),
             onClick: () => {
               void removeClonedProject({ environmentId, projectId: clone.projectId });
             },

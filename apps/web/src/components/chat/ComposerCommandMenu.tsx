@@ -330,10 +330,10 @@ export const ComposerCommandMenu = memo(function ComposerCommandMenu(props: {
             <p className="text-secondary-label text-xs">
               {props.isLoading
                 ? props.triggerKind === "skill" || props.triggerKind === "slash-command"
-                  ? gt`Searching workspace skills...`
+                  ? gt`Searching for skills in the working folder...`
                   : props.triggerKind === "pull-request"
                     ? gt`Finding pull request...`
-                    : gt`Searching workspace files...`
+                    : gt`Searching files in the working folder...`
                 : (props.emptyStateText ??
                   (props.triggerKind === "skill"
                     ? gt`No skills found. Try / to browse provider commands.`
@@ -559,8 +559,8 @@ const SKILL_SOURCE_LABEL_BY_KIND: Record<
     skillLabel: msg("Repo Skill"),
   },
   project: {
-    label: msg({ context: "skill source badge" })`Project`,
-    skillLabel: msg("Project Skill"),
+    label: msg({ context: "skill source badge" })`Workspace`,
+    skillLabel: msg("Workspace Skill"),
   },
   personal: {
     label: msg({ context: "skill source badge" })`Personal`,

@@ -276,7 +276,7 @@ function ServerSections(props: {
           {...(definitions.length > 1
             ? { footer: gt`Your environments run this server differently.` }
             : row.project !== undefined
-              ? { footer: gt`Only agents working in this project get it.` }
+              ? { footer: gt`Only agents working in this workspace get it.` }
               : {})}
         >
           {definitions.map((definition) => {
@@ -300,7 +300,7 @@ function ServerSections(props: {
             );
           })}
           {row.project === undefined ? null : (
-            <MatrixListRow title={gt`Project`} value={row.project.label} />
+            <MatrixListRow title={gt`Workspace`} value={row.project.label} />
           )}
         </SettingsSection>
       ) : null}
@@ -359,7 +359,7 @@ function ServerSections(props: {
         )}
       </SettingsSection>
       {row.overrides.length > 0 ? (
-        <SettingsSection separated title={gt`Projects`}>
+        <SettingsSection separated title={gt`Workspaces`}>
           {row.overrides.map((override) => (
             <MatrixListRow
               key={`${override.environment.environmentId}:${override.projectId}`}

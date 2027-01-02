@@ -109,7 +109,7 @@ has no user-facing opt-in. **Send crash reports** applies only to crash, error, 
 
 ## Agent activity for mobile notifications
 
-When **Publish agent activity** is enabled on a host, it sends project and thread titles, model
+When **Publish agent activity** is enabled on a host, it sends workspace and thread titles, model
 names, activity status, and environment and thread identifiers to the T3 Connect relay for
 [mobile notifications and live activities](./mobile-notifications.md). This is separate from
 product events and relay diagnostics. The telemetry opt-out does not disable it.

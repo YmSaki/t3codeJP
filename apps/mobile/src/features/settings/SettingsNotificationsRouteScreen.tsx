@@ -422,7 +422,7 @@ function ConfiguredSettingsNotificationsRouteScreen() {
             new Promise((resolve) =>
               Dialog.confirm({
                 title: gt`Publish agent activity from ${{ environment }}?`,
-                message: gt`This environment will share project and thread titles, model names, activity status, and environment and thread IDs with ${{ relay }}.`,
+                message: gt`This environment will share workspace and thread titles, model names, activity status, and environment and thread IDs with ${{ relay }}.`,
                 confirmText: gt`Publish agent activity`,
                 cancelText: gt`Skip`,
                 onConfirm: () => resolve(true),

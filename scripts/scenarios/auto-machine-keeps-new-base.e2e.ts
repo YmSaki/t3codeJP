@@ -105,7 +105,7 @@ test(
         .getByRole("combobox", /^Branch: (From )?main/)
         .first()
         .waitFor();
-      await screen.getByRole("combobox", "Workspace").getByText("New worktree").waitFor();
+      await screen.getByRole("combobox", "Working folder").getByText("New worktree").waitFor();
       await screen.getByRole("textbox").fill("Plan the next change");
       await screen.getByRole("button", "Submit message").tap();
       await screen.getByRole("button", /^Changes vs /).waitFor();

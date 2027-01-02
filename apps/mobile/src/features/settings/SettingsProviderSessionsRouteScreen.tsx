@@ -60,7 +60,7 @@ export function SettingsProviderSessionsRouteScreen({
     projects.length < 2 || project === undefined ? null : (
       <SettingsSection>
         <SettingsSelectRow
-          label={gt`Project`}
+          label={gt`Workspace`}
           value={project.title}
           actions={projects.map(({ id, title }) => ({
             id,
@@ -77,7 +77,7 @@ export function SettingsProviderSessionsRouteScreen({
         <SessionsPage>
           <Text className="px-2 text-base text-foreground-muted">
             {online && provider !== undefined
-              ? gt`Add a project before importing sessions.`
+              ? gt`Add a workspace before importing sessions.`
               : gt`Connect an environment to change its settings.`}
           </Text>
         </SessionsPage>
@@ -181,7 +181,7 @@ function SessionList(props: {
           <MatrixListRow
             key="empty"
             dimmed
-            title={loaded ? gt`No sessions in this project.` : gt`Loading…`}
+            title={loaded ? gt`No sessions in this workspace.` : gt`Loading…`}
           />
         )}
         {sessions.map((session) => (

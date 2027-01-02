@@ -25,7 +25,7 @@ import { useShownThreadRouteTarget } from "../hooks/useShownThreadRouteTarget";
 
 const MOBILE_WEB_NAV_ITEMS = {
   threads: { label: msg("Threads"), Icon: MessagesSquareIcon },
-  projects: { label: msg("Projects"), Icon: FolderIcon },
+  projects: { label: msg("Workspaces"), Icon: FolderIcon },
   worklog: { label: msg("Worklog"), Icon: CalendarDaysIcon },
   settings: { label: msg("Settings"), Icon: Settings2Icon },
 } satisfies Record<MobileWebNavTab, unknown>;

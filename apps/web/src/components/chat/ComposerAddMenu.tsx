@@ -98,8 +98,8 @@ export function ComposerAddMenu(props: {
               </MenuSubTrigger>
               <MenuSubPopup {...floatingLayer} className="w-64">
                 <MenuSearchInput
-                  aria-label={gt`Search workspace folders`}
-                  placeholder={gt`Search workspace folders`}
+                  aria-label={gt`Search folders in the working folder`}
+                  placeholder={gt`Search folders in the working folder`}
                   value={query}
                   onChange={(event) => setQuery(event.currentTarget.value)}
                   busy={folders.isPending}

@@ -44,9 +44,9 @@ test(
     await screen.getByRole("link", "T3 Code home").click();
     await browser.locator("[data-draft-project-trigger]").waitFor();
 
-    await screen.getByRole("combobox", "Projects", { exact: true }).click();
+    await screen.getByRole("combobox", "Workspaces", { exact: true }).click();
     await screen.getByRole("option", "other-project", { exact: true }).click();
-    await screen.getByRole("combobox", "Projects: other-project").waitFor();
+    await screen.getByRole("combobox", "Workspaces: other-project").waitFor();
     await threadRow.waitFor({ state: "hidden" });
 
     await browser.back();

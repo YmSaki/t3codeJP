@@ -23,7 +23,7 @@ test(
       await runPromise(run("git", ["branch", "-m", "remote-base"], { cwd: remoteProject }));
 
       await t3.open();
-      const workspace = screen.getByRole("combobox", "Workspace", { exact: true });
+      const workspace = screen.getByRole("combobox", "Working folder", { exact: true });
       await workspace.getByText("Current checkout").waitFor();
       await screen.getByRole("combobox", "Branch: main", { exact: true }).first().waitFor();
       await screen.getByRole("textbox").fill("Plan the next change");

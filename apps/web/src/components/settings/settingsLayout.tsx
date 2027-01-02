@@ -470,7 +470,7 @@ export function SettingsRow({
   const inheritance: { state: SettingInheritanceState; summary: string } = mixed
     ? { state: "mixed", summary: gt`Mixed across selected environments` }
     : source === "project"
-      ? { state: "overridden", summary: gt`Overridden for this project` }
+      ? { state: "overridden", summary: gt`Overridden for this workspace` }
       : source === "t3.json"
         ? { state: "inherited", summary: gt`Inherited from the repository's t3.json` }
         : source === "environment" && scopedKeys.length > 0
@@ -648,9 +648,9 @@ export function useSettingsControlLock({
               : PRIMARY_SETTINGS_UNAVAILABLE_MESSAGE
           : lackingPermissionMessage()
         : environmentWide
-          ? gt`Environment-wide setting. Select All projects to change it.`
+          ? gt`Environment-wide setting. Select All workspaces to change it.`
           : deviceReadOnly
-            ? gt`Saved on this device. Select All projects to change it.`
+            ? gt`Saved on this device. Select All workspaces to change it.`
             : undefined);
   return {
     reason,

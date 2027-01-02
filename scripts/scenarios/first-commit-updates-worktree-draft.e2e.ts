@@ -58,7 +58,7 @@ test(
 
     await t3.open();
     await browser.locator('html[data-worktree-folders-read="true"]').waitFor();
-    const workspace = screen.getByRole("combobox", "Workspace", { exact: true });
+    const workspace = screen.getByRole("combobox", "Working folder", { exact: true });
     await workspace.waitFor();
 
     await runPromise(

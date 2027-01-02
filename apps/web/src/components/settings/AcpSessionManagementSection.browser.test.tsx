@@ -225,7 +225,7 @@ it("keeps the selected session and clears the removed project's data when sessio
   await expect
     .element(
       screen.getByRole("combobox", {
-        name: "Project for ACP sessions",
+        name: "Workspace for ACP sessions",
       }),
     )
     .toHaveFocus();
@@ -244,7 +244,7 @@ it("keeps the selected session and clears the removed project's data when sessio
   await expect
     .element(
       screen.getByRole("combobox", {
-        name: "Project for ACP sessions",
+        name: "Workspace for ACP sessions",
       }),
     )
     .toHaveTextContent("Second");
@@ -284,7 +284,7 @@ it("keeps the selected session and clears the removed project's data when sessio
   await expect
     .element(
       screen.getByRole("combobox", {
-        name: "Project for ACP sessions",
+        name: "Workspace for ACP sessions",
       }),
     )
     .toHaveTextContent("Antigravity");

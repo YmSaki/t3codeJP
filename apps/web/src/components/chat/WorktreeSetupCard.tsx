@@ -271,7 +271,7 @@ function SetupDetails({
       {projectRoot ? (
         <>
           <dt className="text-foreground/80">
-            <T>Project</T>
+            <T>Workspace</T>
           </dt>
           <dd className="min-w-0 font-mono">
             <MiddleTruncate value={projectRoot} className="flex" />

@@ -51,14 +51,14 @@ export function RepoMonitorRuleModelField(props: {
           )}
           isComposerOwned={false}
           disabled={!props.editable}
-          {...(props.value === null ? { triggerLabel: gt`Project default` } : {})}
+          {...(props.value === null ? { triggerLabel: gt`Workspace default` } : {})}
           onInstanceModelChange={(nextInstanceId, nextModel) =>
             props.onChange(pickModelSelection(props.value, nextInstanceId, nextModel))
           }
         />
         {props.value !== null && props.editable ? (
           <SettingResetButton
-            ariaLabel={gt`Use the project default model`}
+            ariaLabel={gt`Use the workspace default model`}
             onClick={() => props.onChange(null)}
           />
         ) : null}

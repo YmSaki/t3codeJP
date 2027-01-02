@@ -10,7 +10,7 @@ from profiles is not supported yet.
 Choose where to save `reviewer.md` on the machine running the T3 Code server.
 
 - **User** — `agents/reviewer.md` in the T3 Code home directory (`~/.t3codejp` by default).
-- **Project** — `.t3codejp/agents/reviewer.md` in the registered project folder. A thread in a
+- **Workspace** — `.t3codejp/agents/reviewer.md` in the registered workspace folder. A thread in a
   separate Git worktree still reads profiles from the registered folder.
 
 Use 1–64 lowercase English letters, digits, or hyphens before `.md`. Start with a letter or digit.
@@ -51,7 +51,7 @@ model. Unknown front matter keys make the profile invalid.
 
 ## Checking a profile
 
-Ask the agent in the project thread to list profiles, then validate the project copy of
+Ask the agent in the workspace thread to list profiles, then validate the workspace copy of
 `reviewer`. Both MCP tools are read-only.
 
 1. Call `t3_agent_profile_list` with `{}`. Check `directories` for the folders the server searched
@@ -60,10 +60,10 @@ Ask the agent in the project thread to list profiles, then validate the project 
    `.md` extension. If both folders contain the name, specify `"user"` or `"project"` even if
    one file is invalid.
 
-Outside a thread, pass `projectId` to both tools to include that project. Omitting it there
+Outside a thread, pass `projectId` to both tools to include that workspace. Omitting it there
 checks only user profiles.
 
 A successful check returns the name, scope, and `modelSelection`. A value of `null` means
 the profile leaves the model open. If a named provider fails validation, check that it is
-installed, healthy, signed in, supported for delegation, and enabled for the project. Check
+installed, healthy, signed in, supported for delegation, and enabled for the workspace. Check
 the model and options against that instance, then save the file and validate again.

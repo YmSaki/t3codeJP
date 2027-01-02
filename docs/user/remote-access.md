@@ -249,7 +249,7 @@ different permissions.
 
 Auto balance is off by default. On web and desktop, enable it in
 **Settings → Environments → Load balancing** to automatically choose a machine for
-new threads in projects grouped across connected environments. The section
+new threads in workspaces grouped across connected environments. The section
 appears once two or more machines are switched on.
 Each machine starts at **Normal**. Choose **Prefer** to favor it when it has CPU and
 memory available, **Less often** to reduce its share, or **Manual only** to exclude
@@ -332,7 +332,7 @@ T3 Code learns which machines stay online. A machine that is online less than 22
 
 In the desktop app, open **Settings → Environments → Add environment**, choose
 **SSH**, and enter a host or SSH alias such as `user@example.com`. T3 Code starts
-or reuses a server there and opens the port forward for you. Projects, provider
+or reuses a server there and opens the port forward for you. Workspaces, provider
 credentials, and agent work stay on the remote machine.
 
 The remote host must be Linux or an Apple Silicon Mac with `curl` or `wget`,
@@ -449,7 +449,7 @@ apps.
 The browser lists ports held by processes your terminals and agents started.
 T3 Code reads which process holds each port and never connects to it, so a
 listed port opens as `http://localhost:<port>` and might not be a web page. For
-an HTTPS server or a specific path, set the **Preview URL** on the project
+an HTTPS server or a specific path, set the **Preview URL** on the workspace
 script that starts it; T3 Code checks that address and opens it as written.
 
 To stop listing ports, set `T3CODE_PORT_DISCOVERY=0` in the environment that
@@ -505,7 +505,7 @@ threads on an environment through its MCP server. See
 
 Link two machines, such as your laptop and a VPS, and agents on one can work on
 the other: launch, message, wait on and stop its threads, answer their
-questions, and manage its queues, projects and scheduled tasks.
+questions, and manage its queues, workspaces and scheduled tasks.
 
 Linked environments is a beta and is on by default. Turn it off for a machine in
 **Settings → Labs**; on mobile, **Settings → Labs** lists each connected machine.
@@ -552,7 +552,7 @@ an address you trust: the code is sent there.
 - Threads a link starts are marked **From** and this machine's name there.
 - A full-access link works there like that machine's own agents. Below full
   access, the link's agents can change only threads it started, not that
-  machine's own threads, projects or settings, and they skip its project setup
+  machine's own threads, workspaces or settings, and they skip its workspace setup
   scripts.
 - The link shows up in that machine's **Settings → Sharing & access** like any
   outside agent. Revoke it there to end it. **Forget** on this machine only
@@ -606,13 +606,13 @@ is not connected to may hold links the map cannot show. A link reaches one
 machine and does not carry on through that machine's own links.
 
 An agent can also hand a task to a linked machine with `delegate_task`: it runs
-there as an ordinary thread, in the project with the same repository (or the
+there as an ordinary thread, in the workspace with the same repository (or the
 one `target.projectId` names), and this thread wakes with its result when it
 ends, as for any delegated task. It keeps following the task across restarts.
 With `isolation: "worktree"`, or a PM whose policy gives each worker a worktree,
 the task gets its own worktree there, started from that repository's default
 branch as the other machine fetches it. If that machine cannot fetch the default
-branch, the task is refused instead of running in the project's checkout.
+branch, the task is refused instead of running in the workspace's checkout.
 If the other machine revokes the link, or the link is removed here, the task
 fails with that reason.
 
@@ -694,9 +694,9 @@ A thread can move to a linked machine with its conversation and its code: commit
 
 You can also tell the agent to move it, for example "I need to wrap up, move this to my VPS". The agent can only ask: a card in the thread lets you pick the machine and confirm, or decline. Once you accept, the agent finishes its reply, then the thread moves and picks up where it said it would. Sending a message before then cancels the move.
 
-If you choose a machine this app is connected to and it still needs a link, you can set up that link from the move card. If the project is missing, choose **Add project and move** to clone it on the destination as part of the move.
+If you choose a machine this app is connected to and it still needs a link, you can set up that link from the move card. If the workspace is missing, choose **Add workspace and move** to clone it on the destination as part of the move.
 
-The thread continues there in a new worktree of the project with the same repository, and the copy here becomes read-only with a way to open it there. Ignored files such as `.env` stay behind, and a move larger than 50 MB asks you to push the branch first. A long conversation arrives with its most recent messages. Thread moves require a repository without Git submodules.
+The thread continues there in a new worktree of the workspace with the same repository, and the copy here becomes read-only with a way to open it there. Ignored files such as `.env` stay behind, and a move larger than 50 MB asks you to push the branch first. A long conversation arrives with its most recent messages. Thread moves require a repository without Git submodules.
 
 If the other machine's branch has commits this one lacks, the move is refused and nothing changes on either side. Repositories with Git LFS files stay on the source machine.
 
@@ -738,7 +738,7 @@ in web or desktop, use **Add Environment** with the fresh link or code; pairing
 the same environment replaces its saved grant. Reconnecting alone does not change
 permissions.
 
-Grouping checkouts does not combine their permissions. Shared project settings
+Grouping checkouts does not combine their permissions. Shared workspace settings
 require `orchestration:operate` on every member environment; actions on one
 checkout use that checkout's permissions.
 
@@ -758,9 +758,9 @@ separated features may require pairing again with the permissions they need.
 Older clients may show controls that the server denies. Create a fresh pairing
 link to change a client's permissions.
 
-`filesystem:read` allows browsing host files, opening workspace files, and viewing
+`filesystem:read` allows browsing host files, opening files in the working folder, and viewing
 local changes. Add `filesystem:write` to allow editing files or saving plans to
-the workspace. These scopes control direct file access from the client.
+the working folder. These scopes control direct file access from the client.
 
 Some permissions also give a client indirect access. With `terminal:operate`,
 a client can run commands that read or change any files the server’s OS account
@@ -816,10 +816,10 @@ error, where the problem is, and how to fix it.
 If a computer should only drive work running elsewhere, turn off its local environment. In the
 desktop app, open **Settings → Environments** and switch off **Local
 environment**. T3 Code restarts without a local server: no local agents or terminals run, WSL
-backends stay off, and other devices can no longer connect to this computer. Your projects,
+backends stay off, and other devices can no longer connect to this computer. Your workspaces,
 history, and saved connections are kept, and you keep working through pairing, T3 Connect, or SSH.
 If a [background service](./background-service.md) on this computer uses the same T3 home, the
-app still treats it as this computer: **Open in** and file reveal for its projects run here,
+app still treats it as this computer: **Open in** and file reveal for its workspaces run here,
 whichever connection you reach it through.
 
 Switch **Local environment** back on in the same place to restart with your previous local

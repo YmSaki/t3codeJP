@@ -2450,7 +2450,7 @@ function ThreadDetailBody(
                           props.draftMode
                             ? props.draftMode.sendBlockedReason
                             : props.missingWorkspace && props.queuedRunEdit === null
-                              ? gt`Workspace folder missing`
+                              ? gt`Working folder missing`
                               : props.creationState?.kind === "preparing" &&
                                   !props.creationState.serverOwned
                                 ? gt`Starting the task…`

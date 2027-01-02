@@ -53,7 +53,7 @@ export function useProjectRemoval() {
     target: ProjectRemovalTarget,
   ): Promise<ProjectRemovalOutcome> => {
     const { members, allMembers } = target;
-    if (checkProjectAccess(members, gt`Failed to remove project`, resolveMessage))
+    if (checkProjectAccess(members, gt`Failed to remove workspace`, resolveMessage))
       return notRemoved;
     const api = readLocalApi();
     if (!api) return notRemoved;
@@ -78,16 +78,16 @@ export function useProjectRemoval() {
       api.dialogs.confirm(confirmationMessage, { variant: "destructive" }),
     );
     if (confirmed._tag === "Failure" || !confirmed.value) return notRemoved;
-    if (checkProjectAccess(members, gt`Failed to remove project`, resolveMessage))
+    if (checkProjectAccess(members, gt`Failed to remove workspace`, resolveMessage))
       return notRemoved;
 
-    if (checkProjectConnection(members, gt`Failed to remove project`, resolveMessage))
+    if (checkProjectConnection(members, gt`Failed to remove workspace`, resolveMessage))
       return notRemoved;
     const draftStore = useComposerDraftStore.getState();
     const removed: Array<SidebarProjectGroupMember> = [];
     const deleteMembers = async () => {
       for (const member of members) {
-        if (checkProjectAccess([member], gt`Failed to remove project`, resolveMessage))
+        if (checkProjectAccess([member], gt`Failed to remove workspace`, resolveMessage))
           return false;
         const result = mapAtomCommandResult(
           await deleteProject({

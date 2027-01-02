@@ -48,7 +48,7 @@ export function WorktreeLayoutApprovalDialogHost() {
         <AlertDialogPopup className="max-w-2xl">
           <AlertDialogHeader>
             <AlertDialogTitle>
-              <T>Let this project run its worktree commands?</T>
+              <T>Let this workspace run its worktree commands?</T>
             </AlertDialogTitle>
             <AlertDialogDescription>
               <T>

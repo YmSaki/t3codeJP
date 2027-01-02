@@ -1516,7 +1516,7 @@ function SidebarHubSection(props: {
             <>
               <DialogHeader>
                 <DialogTitle>
-                  <T>Add project</T>
+                  <T>Add workspace</T>
                 </DialogTitle>
                 <DialogDescription>
                   {gt`Choose which checkout of "${{ project: folderDrop.project.displayName }}" to add to "${{ workspace: folderDrop.workspace.title }}".`}
@@ -4269,7 +4269,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
             if (result._tag === "Success") {
               toastManager.add({
                 type: "success",
-                title: gt`Project created`,
+                title: gt`Workspace created`,
                 description: thread.title,
               });
             } else if (!isAtomCommandInterrupted(result)) {
@@ -4277,7 +4277,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
               toastManager.add(
                 stackedThreadToast({
                   type: "error",
-                  title: gt`Could not turn thread into a project`,
+                  title: gt`Could not turn thread into a workspace`,
                   description: thrownErrorMessage(error, messages) ?? gt`An error occurred.`,
                 }),
               );
@@ -4319,7 +4319,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                 stackedThreadToast({
                   type: "error",
                   title: gt`Path unavailable`,
-                  description: gt`This thread does not have a workspace path to copy.`,
+                  description: gt`This thread does not have a working folder path to copy.`,
                 }),
               );
               return;
@@ -4572,7 +4572,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
             {scopedProjectGroups.length > 0 && !showEmptyState ? (
               <div className="mt-1 flex px-2">
                 <SharedTooltipTrigger
-                  label={<T>Show all projects</T>}
+                  label={<T>Show all workspaces</T>}
                   render={
                     <Button
                       variant="outline"
@@ -4587,7 +4587,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                   }
                 >
                   <span className="sr-only">
-                    <T>Show all projects</T>
+                    <T>Show all workspaces</T>
                   </span>
                   <ListFilterIcon aria-hidden />
                   <span className="truncate" dir="auto">
@@ -4727,7 +4727,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
               {projects.length === 0 ? (
                 <>
                   <span>
-                    <T>No projects yet</T>
+                    <T>No workspaces yet</T>
                   </span>
                   <button
                     type="button"
@@ -4735,7 +4735,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                     className="inline-flex cursor-pointer items-center gap-1.5 rounded-md border border-sidebar-border px-2.5 py-1 text-2xs font-medium text-sidebar-muted-foreground transition-colors hover:bg-sidebar-row-hover hover:text-sidebar-foreground"
                   >
                     <PlusIcon className="-mx-0.5 size-3" />
-                    <T>Add project</T>
+                    <T>Add workspace</T>
                   </button>
                 </>
               ) : scopedProjectGroups.length > 0 ? (
@@ -4743,10 +4743,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                   <span>
                     {settledCount > 0
                       ? scopedProjectGroups.length > 1
-                        ? gt`No active threads in these projects`
+                        ? gt`No active threads in these workspaces`
                         : gt`No active threads in ${{ project: scopedProjectGroups[0]!.displayName }}`
                       : scopedProjectGroups.length > 1
-                        ? gt`No threads in these projects yet`
+                        ? gt`No threads in these workspaces yet`
                         : gt`No threads in ${{ project: scopedProjectGroups[0]!.displayName }} yet`}
                   </span>
                   <button
@@ -4754,7 +4754,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                     onClick={() => setProjectScopeKeys([])}
                     className="inline-flex cursor-pointer items-center gap-1.5 rounded-md border border-sidebar-border px-2.5 py-1 text-2xs font-medium text-sidebar-muted-foreground transition-colors hover:bg-sidebar-row-hover hover:text-sidebar-foreground"
                   >
-                    <T>Show all projects</T>
+                    <T>Show all workspaces</T>
                   </button>
                 </>
               ) : hasEnvironmentFilter ? (

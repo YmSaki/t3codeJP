@@ -257,14 +257,14 @@ it("a first New worktree send reaches launch while Git status is pending", async
   await userEvent.keyboard("{Enter}");
   await vi.waitFor(() => expect(launch.calls).toHaveLength(1));
   expect(launch.calls[0]?.workspaceStrategy).toEqual({ type: "worktree" });
-  const projectCheck = page.getByText("Check project and base branch", { exact: true }).first();
+  const projectCheck = page.getByText("Check workspace and base branch", { exact: true }).first();
   await expect.element(projectCheck).toBeVisible();
   const setup = page.getByRole("region", { name: "Worktree setup" });
   await expect.element(setup.getByText("Check out files")).toBeVisible();
   await expect.element(setup.getByText("Start agent")).toBeVisible();
   await expect.element(setup.getByText(/^\d\.\ds$/).first()).toBeVisible();
   await userEvent.click(setup.getByRole("button", { name: "Details" }));
-  await expect.element(setup.getByText("Project", { exact: true })).toBeVisible();
+  await expect.element(setup.getByText("Workspace", { exact: true })).toBeVisible();
   launch.release();
   await expect.element(projectCheck).not.toBeInTheDocument();
   await expect.element(editor).toHaveTextContent("Start without waiting for status");
@@ -2102,14 +2102,14 @@ it.each(["ship it", ""])(
     await userEvent.click(editor);
     await userEvent.keyboard("{Enter}");
 
-    await expect.element(page.getByText("Choose a project", { exact: true })).toBeVisible();
+    await expect.element(page.getByText("Choose a workspace", { exact: true })).toBeVisible();
     await expect.element(editor).toHaveTextContent(prompt);
     expect(launch.calls).toEqual([]);
     expect(dispatchedCommands()).toEqual([]);
 
     // Choosing again keeps the draft (or, when empty, the one it opens) a chosen checkout's, so
     // losing that checkout cannot move it either.
-    await userEvent.click(page.getByText("Choose a project", { exact: true }));
+    await userEvent.click(page.getByText("Choose a workspace", { exact: true }));
     await userEvent.click(page.getByRole("option", { name: "render" }));
     await vi.waitFor(() =>
       expect(

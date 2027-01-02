@@ -218,7 +218,7 @@ function MetaProjectDialogForm(props: {
 
     const trimmedTitle = title.trim();
     if (trimmedTitle.length === 0) {
-      showFormFailure(gt`Meta-project name is required.`, null);
+      showFormFailure(gt`Project name is required.`, null);
       return;
     }
 
@@ -253,7 +253,7 @@ function MetaProjectDialogForm(props: {
 
       setSubmitting(false);
       if (createResult._tag === "Failure") {
-        showFormFailure(gt`Failed to create meta-project.`, squashAtomCommandFailure(createResult));
+        showFormFailure(gt`Failed to create project.`, squashAtomCommandFailure(createResult));
         return;
       }
 
@@ -261,7 +261,7 @@ function MetaProjectDialogForm(props: {
       props.onSaved?.(saved);
       toastManager.add({
         type: "success",
-        title: gt`Meta-project created`,
+        title: gt`Project created`,
         description: saved.title,
       });
       props.onOpenChange(false);
@@ -282,7 +282,7 @@ function MetaProjectDialogForm(props: {
 
     if (updateResult._tag === "Failure") {
       setSubmitting(false);
-      showFormFailure(gt`Failed to update meta-project.`, squashAtomCommandFailure(updateResult));
+      showFormFailure(gt`Failed to update project.`, squashAtomCommandFailure(updateResult));
       return;
     }
 
@@ -313,7 +313,7 @@ function MetaProjectDialogForm(props: {
         if (removeRes._tag === "Failure") {
           setSubmitting(false);
           showFormFailure(
-            gt`Failed to update repository memberships.`,
+            gt`Failed to update workspace memberships.`,
             squashAtomCommandFailure(removeRes),
           );
           return;
@@ -343,7 +343,7 @@ function MetaProjectDialogForm(props: {
         if (addRes._tag === "Failure") {
           setSubmitting(false);
           showFormFailure(
-            gt`Failed to add repository membership.`,
+            gt`Failed to add workspace membership.`,
             squashAtomCommandFailure(addRes),
           );
           return;
@@ -356,7 +356,7 @@ function MetaProjectDialogForm(props: {
     props.onSaved?.(latestMetaProject);
     toastManager.add({
       type: "success",
-      title: gt`Meta-project updated`,
+      title: gt`Project updated`,
       description: latestMetaProject.title,
     });
     props.onOpenChange(false);
@@ -370,13 +370,13 @@ function MetaProjectDialogForm(props: {
             <Badge variant={color} size="sm">
               <MetaProjectIcon icon={icon} className="size-3.5" />
             </Badge>
-            <span>{isEditing ? gt`Edit Meta-Project` : gt`Create Meta-Project`}</span>
+            <span>{isEditing ? gt`Edit Project` : gt`Create Project`}</span>
           </span>
         </DialogTitle>
         <DialogDescription>
           <T>
-            Group repositories across environments under one shared handbook and PM coordination
-            workspace.
+            Group workspaces across environments to share instructions and coordinate work with the
+            PM.
           </T>
         </DialogDescription>
       </DialogHeader>
@@ -408,7 +408,7 @@ function MetaProjectDialogForm(props: {
             id="meta-project-description"
             value={description}
             onChange={(event) => setDescription(event.target.value)}
-            placeholder={gt`Short summary of how these repositories work together`}
+            placeholder={gt`Short summary of how these workspaces work together`}
             disabled={submitting}
           />
         </div>
@@ -482,7 +482,7 @@ function MetaProjectDialogForm(props: {
 
         <div className="space-y-2">
           <div className="flex items-center justify-between gap-2">
-            <Label>{gt`Member Repositories`}</Label>
+            <Label>{gt`Member Workspaces`}</Label>
             <span className="text-xs text-muted-foreground">
               {gt`${{ count: memberDrafts.filter((draft) => draft.selected).length }} selected`}
             </span>
@@ -490,7 +490,7 @@ function MetaProjectDialogForm(props: {
 
           {memberDrafts.length === 0 ? (
             <p className="rounded-lg border border-border bg-muted/40 px-3 py-2 text-xs text-muted-foreground">
-              <T>No physical repositories are registered in connected environments yet.</T>
+              <T>No workspaces are registered in connected environments yet.</T>
             </p>
           ) : (
             <div className="max-h-56 space-y-2 overflow-y-auto rounded-lg border border-border p-2">
@@ -559,7 +559,7 @@ function MetaProjectDialogForm(props: {
           <T>Cancel</T>
         </DialogClose>
         <Button type="submit" disabled={submitting || props.environmentId === null}>
-          {submitting ? gt`Saving...` : isEditing ? gt`Save Changes` : gt`Create Meta-Project`}
+          {submitting ? gt`Saving...` : isEditing ? gt`Save Changes` : gt`Create Project`}
         </Button>
       </DialogFooter>
     </form>

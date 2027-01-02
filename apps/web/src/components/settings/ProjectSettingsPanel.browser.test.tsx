@@ -323,7 +323,7 @@ async function mountSettings(search: SettingsScopeSearch) {
 }
 
 const nameInput = (screen: Screen) =>
-  screen.container.querySelector<HTMLInputElement>('[aria-label="Project name"]')!;
+  screen.container.querySelector<HTMLInputElement>('[aria-label="Workspace name"]')!;
 const removeCheckout = (screen: Screen, root: string) =>
   screen.container.querySelector<HTMLButtonElement>(`[aria-label="Remove checkout ${root}"]`)!;
 const removeAll = (screen: Screen) =>
@@ -347,7 +347,7 @@ async function expectProjectAccessDeniedToast(title: string) {
       expect.objectContaining({
         type: "error",
         title,
-        description: "This connection cannot change projects in remote.",
+        description: "This connection cannot change workspaces in remote.",
       }),
     ),
   );
@@ -407,7 +407,7 @@ describe("project settings permissions", () => {
       firstUpdate.resolve(AsyncResult.success(undefined));
       await firstUpdate.promise;
     });
-    await expectProjectAccessDeniedToast("Failed to rename project");
+    await expectProjectAccessDeniedToast("Failed to rename workspace");
     expect(state.update).toHaveBeenCalledOnce();
     expect(state.update.mock.calls[0]![0].environmentId).toBe(primaryId);
   });
@@ -448,7 +448,7 @@ describe("project settings permissions", () => {
     state.delete.mockReturnValueOnce(deletion.promise);
     await using screen = await mountPanel();
 
-    await userEvent.click(page.getByRole("button", { name: "Remove project" }));
+    await userEvent.click(page.getByRole("button", { name: "Remove workspace" }));
     await vi.waitFor(() => expect(state.delete).toHaveBeenCalledOnce());
     await screen.router.navigate({ to: "/settings/projects", search: { project: "another" } });
     await act(async () => deletion.resolve(AsyncResult.success(undefined)));
@@ -555,7 +555,7 @@ describe("project settings permissions", () => {
       confirmed.resolve(true);
       await confirmed.promise;
     });
-    await expectProjectAccessDeniedToast("Failed to remove project");
+    await expectProjectAccessDeniedToast("Failed to remove workspace");
     expect(state.delete).not.toHaveBeenCalled();
     expect(state.releaseUploads).not.toHaveBeenCalled();
     expect(useComposerDraftStore.getState().getDraftSession(draftId)).toMatchObject({
@@ -597,7 +597,7 @@ describe("project settings permissions", () => {
     await act(async () => {
       nameInput(screen).dispatchEvent(new FocusEvent("focusout", { bubbles: true }));
     });
-    await expectProjectAccessDeniedToast("Failed to rename project");
+    await expectProjectAccessDeniedToast("Failed to rename workspace");
     expect(state.update).not.toHaveBeenCalled();
     expect(nameInput(screen).disabled).toBe(true);
 

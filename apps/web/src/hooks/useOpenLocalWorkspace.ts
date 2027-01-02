@@ -75,7 +75,7 @@ export function useOpenLocalWorkspace() {
           const error = squashAtomCommandFailure(result);
           throw error instanceof Error
             ? error
-            : new Error(m(msg("T3 Code could not add the project.")));
+            : new Error(m(msg("T3 Code could not add the workspace.")));
         }
         return projectId;
       },
@@ -94,7 +94,7 @@ export function useOpenLocalWorkspace() {
             environmentId: projectRef.environmentId,
             input: { projectId: projectRef.projectId, archived: false },
           }).then((result) =>
-            reportProjectFailure(m(msg("Failed to unarchive project")), result, m),
+            reportProjectFailure(m(msg("Failed to unarchive workspace")), result, m),
           );
         }
         return openThread(projectRef);

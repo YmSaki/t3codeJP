@@ -11,8 +11,8 @@ test(
     await screen.getByTestId("composer-editor").waitFor();
     const palette = screen.getByRole("dialog", "Command palette");
     await browser.keyboard.press("Control+k");
-    await palette.getByRole("combobox").fill("> Add project");
-    await palette.getByText("Add project", { exact: true }).tap();
+    await palette.getByRole("combobox").fill("> Add workspace");
+    await palette.getByText("Add workspace", { exact: true }).tap();
     await palette.getByRole("option", /^Git URL/).tap();
     await palette.getByRole("combobox").fill("git@host.example:team?region=us/repo.git");
     await screen.getByRole("button", "Continue (Enter)").tap();

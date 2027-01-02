@@ -92,7 +92,7 @@ export function buildDraftActionMenuItems(
       ? [
           {
             id: "project-settings" as const,
-            label: resolve(msg("Project settings")),
+            label: resolve(msg("Workspace settings")),
             icon: "settings",
           },
         ]
@@ -459,7 +459,7 @@ export function buildSidebarThreadMenuItems(
       ? [
           {
             id: "move-workspace" as const,
-            label: resolve(msg("Move to project…")),
+            label: resolve(msg("Move to workspace…")),
             disabled: state.isRunning,
           },
         ]
@@ -468,7 +468,7 @@ export function buildSidebarThreadMenuItems(
       ? [
           {
             id: "turn-into-project" as const,
-            label: resolve(msg("Turn into project")),
+            label: resolve(msg("Turn into workspace")),
             disabled: state.isRunning,
           },
         ]
@@ -676,7 +676,7 @@ export function buildThreadActionMenuItems(
       ? [
           {
             id: "move-workspace" as const,
-            label: resolve(msg("Move to project…")),
+            label: resolve(msg("Move to workspace…")),
             icon: "folder",
             disabled: state.isRunning,
           },
@@ -697,7 +697,7 @@ export function buildThreadActionMenuItems(
       ? [
           {
             id: "turn-into-project" as const,
-            label: resolve(msg("Turn into project")),
+            label: resolve(msg("Turn into workspace")),
             icon: "folder-plus",
             disabled: state.isRunning,
           },
@@ -736,7 +736,7 @@ export function buildThreadActionMenuItems(
       icon: "copy",
       children: copyChildren(state.branch, resolve),
     },
-    { id: "project-settings", label: resolve(msg("Project settings")), icon: "settings" },
+    { id: "project-settings", label: resolve(msg("Workspace settings")), icon: "settings" },
     {
       id: "archive",
       label: resolve(msg("Archive thread")),

@@ -89,7 +89,7 @@ test(
     const draftText = "Plan the next project";
     await composer.fill(draftText);
     await browser.locator("[data-draft-project-trigger]").tap();
-    await screen.getByRole("option", "Add project").tap();
+    await screen.getByRole("option", "Add workspace").tap();
     await screen.getByText("Local folder").tap();
     await screen.getByRole("combobox").fill(`${workspace}/next`);
     await browser.keyboard.press("Enter");

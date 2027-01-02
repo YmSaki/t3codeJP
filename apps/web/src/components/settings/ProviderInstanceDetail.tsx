@@ -445,7 +445,7 @@ export function ProviderInstanceDetail({
         {projectOverride ? (
           <p className="text-xs text-muted-foreground">
             <T>
-              Turning it on or off applies to this project. Everything below applies to the whole
+              Turning it on or off applies to this workspace. Everything below applies to the whole
               environment.
             </T>
           </p>

@@ -450,7 +450,7 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
             {scopeConfigPending
               ? gt`Loading…`
               : projectSelected
-                ? gt`Select a project with a checkout on a connected environment.`
+                ? gt`Select a workspace with a checkout on a connected environment.`
                 : gt`Use the filter above to select a connected environment.`}
           </Text>
         ) : (
@@ -458,7 +458,7 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
             <ManagedPolicyNotice targets={targets} />
             {projectSelected ? (
               <SettingsProjectOverridesSection
-                projectLabel={selectedProject?.label ?? gt`Unavailable project`}
+                projectLabel={selectedProject?.label ?? gt`Unavailable workspace`}
                 hasOverrides={targets.some((target) =>
                   PAGE_PROJECT_KEYS[props.page].some((key) => target.sources[key] === "project"),
                 )}
@@ -500,7 +500,12 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
                       disabled={disabledFor("fallbackModelSelection")}
                     />
                   )}
-                  {choiceRow("defaultThreadEnvMode", "folder", gt`Workspace`, WORKSPACE_CHOICES)}
+                  {choiceRow(
+                    "defaultThreadEnvMode",
+                    "folder",
+                    gt`Working folder`,
+                    WORKSPACE_CHOICES,
+                  )}
                   {choiceRow(
                     "defaultRuntimeMode",
                     "exclamationmark.shield",
@@ -570,7 +575,7 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
                 </SettingsSection>
                 {projectSelected ? null : (
                   <SettingsSection
-                    title={gt`New projects`}
+                    title={gt`New workspaces`}
                     footer={managed("addProjectBaseDirectory")}
                   >
                     <TextSettingRow
@@ -868,7 +873,7 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
                     subtitle={managedSubtitle(
                       "enableProviderUpdateChecks",
                       projectSelected
-                        ? gt`Environment-wide setting. Select All projects to change it.`
+                        ? gt`Environment-wide setting. Select All workspaces to change it.`
                         : gt`Check installed provider CLIs for newer versions and fetch model catalog updates. When off, new models may not appear.`,
                     )}
                     value={uniform("enableProviderUpdateChecks")}
@@ -895,7 +900,7 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
                       subtitle={managedSubtitle(
                         "keepAwakeWhileAgentsWork",
                         projectSelected
-                          ? gt`Environment-wide setting. Select All projects to change it.`
+                          ? gt`Environment-wide setting. Select All workspaces to change it.`
                           : gt`Stop the computer from sleeping while agents work. Closing a laptop lid still sleeps it.`,
                       )}
                       value={uniform("keepAwakeWhileAgentsWork")}

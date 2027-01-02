@@ -116,7 +116,7 @@ export function IssueTrackerCredentialForm(props: {
   const disconnect = () =>
     Dialog.confirm({
       title: gt`Disconnect ${{ tracker: tracker.displayName }}?`,
-      message: gt`This removes the credential and its project links from ${{ environment: environments[0]!.label }}.`,
+      message: gt`This removes the credential and its workspace links from ${{ environment: environments[0]!.label }}.`,
       confirmText: gt`Disconnect`,
       destructive: true,
       onConfirm: () => void submit(null),

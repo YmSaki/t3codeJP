@@ -322,7 +322,7 @@ async function click(label: string) {
   await act(async () => target.click());
 }
 
-// Agent history is read only after "Find my projects", so most cases press it right away.
+// Agent history is read only after "Find my workspaces", so most cases press it right away.
 async function mountWelcome({ findProjects = true } = {}) {
   await using stack = new AsyncDisposableStack();
   const screen = stack.use(
@@ -332,7 +332,7 @@ async function mountWelcome({ findProjects = true } = {}) {
       </RegistryContext.Provider>,
     ),
   );
-  if (findProjects && pageText().includes("Find my projects")) await click("Find my projects");
+  if (findProjects && pageText().includes("Find my workspaces")) await click("Find my workspaces");
   const owned = stack.move();
   return Object.assign(screen, { [Symbol.asyncDispose]: () => owned.disposeAsync() });
 }
@@ -394,10 +394,10 @@ it("reads no agent history until Find my projects is pressed, which can also all
     settings: { providerInstances: {} },
   });
   await using _screen = await mountWelcome({ findProjects: false });
-  expect(pageText()).toContain("Bring in your projects");
+  expect(pageText()).toContain("Bring in your workspaces");
   expect(state.scan).not.toHaveBeenCalled();
 
-  await click("Find my projects");
+  await click("Find my workspaces");
   expect(state.scan).toHaveBeenCalledWith({ environmentId: primaryId });
   expect(state.mutateProviderInstance).toHaveBeenCalledWith({
     environmentId: primaryId,
@@ -410,7 +410,7 @@ it("reads no agent history until Find my projects is pressed, which can also all
       },
     },
   });
-  await vi.waitFor(() => button("Import 2 projects and start"));
+  await vi.waitFor(() => button("Import 2 workspaces and start"));
 });
 
 it("completes accepted imports when permission is revoked after the final server write", async () => {
@@ -421,7 +421,7 @@ it("completes accepted imports when permission is revoked after the final server
     AsyncResult.success(await imported.promise),
   );
   await using _screen = await mountWelcome();
-  await click("Import 1 project and start");
+  await click("Import 1 workspace and start");
   await act(async () => {
     setGrant(primaryId, false);
     imported.resolve({ importedCount: 1, skippedCount: 0 });
@@ -446,7 +446,7 @@ it("leaves the Settings import with Back or Escape without importing or finishin
       />
     </RegistryContext.Provider>,
   );
-  await vi.waitFor(() => button("Import 2 projects and start"));
+  await vi.waitFor(() => button("Import 2 workspaces and start"));
 
   await click("Back");
   await act(async () => {
@@ -464,7 +464,7 @@ it("waits for a ready agent to start, and Start without an agent still finishes 
   await using _screen = await mountWelcome();
   expect(button("Start").disabled).toBe(true);
   // With no agent turned on there is no history to look through.
-  expect(pageText()).not.toContain("Find my projects");
+  expect(pageText()).not.toContain("Find my workspaces");
   expect(state.scan).not.toHaveBeenCalled();
 
   await click("Start without an agent");

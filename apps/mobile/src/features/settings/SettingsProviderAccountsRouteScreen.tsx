@@ -67,7 +67,7 @@ export function SettingsProviderAccountsRouteScreen() {
             {scopeConfigPending ? (
               <T>Loading…</T>
             ) : projectSelected ? (
-              gt`Select a project with a checkout on a connected environment.`
+              gt`Select a workspace with a checkout on a connected environment.`
             ) : (
               <T>Select a connected environment.</T>
             )}

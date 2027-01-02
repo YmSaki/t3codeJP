@@ -45,7 +45,7 @@ test(
     });
 
     await t3.open(thread);
-    const imports = screen.getByRole("button", "Choose project action", { exact: true });
+    const imports = screen.getByRole("button", "Choose workspace action", { exact: true });
     await imports.tap();
     await screen.getByRole("menuitem", /Shared build/).tap();
     await browser.evaluate(async () => {

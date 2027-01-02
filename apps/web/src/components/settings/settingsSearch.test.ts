@@ -166,6 +166,12 @@ describe("searchSettings", () => {
     expect(searchSettings("  WORD   WRAP  ", ITEMS).map((item) => item.id)).toEqual(["word-wrap"]);
     expect(searchSettings("glass").map((item) => item.id)).toEqual(["setting-glass-opacity"]);
     expect(searchSettings("panel animations").map((item) => item.id)).toEqual(["panel-animations"]);
+    for (const query of ["unarchive project", "unarchive workspace"]) {
+      expect(searchSettings(query)[0]?.id).toBe("project-overview");
+    }
+    for (const query of ["project actions", "workspace actions"]) {
+      expect(searchSettings(query).map((item) => item.id)).toContain("project-actions");
+    }
     expect(searchSettings("thè\u{1ab0}mes")[0]?.id).toBe("theme");
     const localeLowerCase = vi.spyOn(String.prototype, "toLocaleLowerCase").mockReturnValue("gıt");
     try {

@@ -921,7 +921,9 @@ export function useComposerSend(input: ComposerSendInput) {
           type: "warning",
           title: m(msg("Choose models and a base branch")),
           description: m(
-            msg("Multiple models need a new thread in a Git project. Each gets its own worktree."),
+            msg(
+              "Multiple models need a new thread in a Git workspace. Each gets its own worktree.",
+            ),
           ),
         }),
       );
@@ -1109,8 +1111,8 @@ export function useComposerSend(input: ComposerSendInput) {
       toastManager.add(
         stackedThreadToast({
           type: "warning",
-          title: m(msg("Choose a project first")),
-          description: m(msg("This draft no longer points to an available project.")),
+          title: m(msg("Choose a workspace first")),
+          description: m(msg("This draft no longer points to an available workspace.")),
         }),
       );
       return;
@@ -1612,7 +1614,7 @@ export function useComposerSend(input: ComposerSendInput) {
             throw new Error(
               m(
                 msg(
-                  "The selected machine cannot resolve this PM workspace. Choose a machine where the workspace has projects. Your draft has been kept.",
+                  "The selected machine cannot resolve this PM project. Choose a machine where the project has workspaces. Your draft has been kept.",
                 ),
               ),
             );

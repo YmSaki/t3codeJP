@@ -225,9 +225,9 @@ export function buildThreadTerminalMenu(
       : [
           {
             id: "script-none",
-            title: resolve(msg("No project scripts")),
+            title: resolve(msg("No workspace scripts")),
             icon: "play",
-            subtitle: resolve(msg("This project has no saved scripts yet")),
+            subtitle: resolve(msg("This workspace has no saved scripts yet")),
             disabled: true,
             onPress: () => {},
           },

@@ -137,7 +137,7 @@ export function resolveSubagentMetadata(
     input.childProject.id !== input.parentThread.projectId
       ? [
           {
-            label: resolve(msg({ context: "field label" })`Project`),
+            label: resolve(msg({ context: "field label" })`Workspace`),
             value: input.childProject.title,
           },
         ]
@@ -149,7 +149,7 @@ export function resolveSubagentMetadata(
               ? resolve(msg({ context: "field label" })`Branch`)
               : input.childThread?.worktreePath
                 ? resolve(msg({ context: "field label" })`Worktree`)
-                : resolve(msg({ context: "field label" })`Workspace`),
+                : resolve(msg({ context: "field label" })`Working folder`),
             value: input.childThread?.branch ?? fileDisplayName(childWorkspace),
           },
         ]

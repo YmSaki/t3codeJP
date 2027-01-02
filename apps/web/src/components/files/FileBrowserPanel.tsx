@@ -91,7 +91,7 @@ function RefreshFilesButton(props: { isPending: boolean; onRefresh: () => void }
           type="button"
           variant="ghost"
           size="icon-xs"
-          aria-label={gt`Refresh workspace files`}
+          aria-label={gt`Refresh files in the working folder`}
           onClick={props.onRefresh}
         />
       }
@@ -345,7 +345,7 @@ export default function FileBrowserPanel({
             toastManager.add({
               type: "error",
               title: gt`Unable to add to chat`,
-              description: gt`Open a chat for this project and try again.`,
+              description: gt`Open a chat for this workspace and try again.`,
             });
             return;
           }

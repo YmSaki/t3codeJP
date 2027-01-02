@@ -41,7 +41,7 @@ export function useSettingsEnvironmentMenu({
   ];
   return {
     title: projects
-      ? gt`Filter settings environments and projects`
+      ? gt`Filter settings environments and workspaces`
       : gt`Filter settings environments`,
     icon:
       selectedIds === null && (!projects || selectedProjectKey === null)
@@ -68,11 +68,11 @@ export function useSettingsEnvironmentMenu({
             id: "projects",
             title:
               selectableProjectGroups.find((group) => group.key === selectedProjectKey)?.label ??
-              (selectedProjectKey === null ? gt`All projects` : gt`Unavailable project`),
+              (selectedProjectKey === null ? gt`All workspaces` : gt`Unavailable workspace`),
             items: [
               {
                 id: "project:all",
-                title: gt`All projects`,
+                title: gt`All workspaces`,
                 selected: selectedProjectKey === null,
                 onPress: () => selectProject(null),
               },

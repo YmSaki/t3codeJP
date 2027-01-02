@@ -146,7 +146,7 @@ function OfferSwitch(props: {
   return (
     <ScopedSettingSwitch
       icon="folder.badge.plus"
-      label={gt`Offer for projects`}
+      label={gt`Offer for workspaces`}
       description={gt`When you add or publish one`}
       targets={sourceControlOfferTargets(kind, environments, (id) => writable.has(id))}
       write={({ environmentId }, on) =>

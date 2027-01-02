@@ -113,7 +113,7 @@ export interface SettingsSearchAvailability {
 
 export const SETTINGS_SECTION_LABELS: Readonly<Record<SettingsPath, string | Msg>> = {
   "/settings/diagnostics": msg("Diagnostics"),
-  "/settings/projects": msg("Projects"),
+  "/settings/projects": msg("Workspaces"),
   "/settings/general": msg("General"),
   "/settings/appearance": msg("Appearance"),
   "/settings/chat": msg("Chat"),
@@ -315,6 +315,7 @@ const SETTINGS_ROWS = [
     to: "/settings/worktrees",
     scope: "project-defaults",
     searchTerms: [
+      msg("Project"),
       msg("Automatic worktree cleanup"),
       msg("Delete worktrees with deleted threads"),
       msg("Delete merged worktrees"),
@@ -322,7 +323,7 @@ const SETTINGS_ROWS = [
       msg("Delete settled worktrees"),
       msg("Delete unchanged worktrees"),
       msg(
-        "disk storage automatic delete deleted archived threads old inactive merged settled unchanged worktrees retention days project inherit off custom",
+        "disk storage automatic delete deleted archived threads old inactive merged settled unchanged worktrees retention days workspace inherit off custom",
       ),
     ],
   },
@@ -351,24 +352,30 @@ const SETTINGS_ROWS = [
   },
   {
     id: "project-defaults",
-    title: msg("Project defaults and overrides"),
+    title: msg("Workspace defaults and overrides"),
     to: "/settings/threads",
     scope: "project-defaults",
-    searchTerms: [msg("model workspace environments projects inheritance checkout")],
+    searchTerms: [
+      msg("Project"),
+      msg("Projects"),
+      msg("model workspace environments workspaces inheritance checkout"),
+    ],
   },
   {
     id: "project-overview",
-    title: msg("Project overview"),
+    title: msg("Workspace overview"),
     to: "/settings/projects",
     searchTerms: [
-      msg("Project icon"),
+      msg("Project"),
+      msg("Projects"),
+      msg("Workspace icon"),
       msg("Checkouts"),
       msg("Archive"),
       msg({ context: "verb, archives a project" })`Archive`,
       msg("Unarchive"),
       msg("Pin"),
-      msg("Pinned projects come first in project pickers."),
-      msg("Remove project"),
+      msg("Pinned workspaces come first in workspace pickers."),
+      msg("Remove workspace"),
       msg("name icon emoji image checkout remove delete"),
     ],
   },
@@ -377,7 +384,7 @@ const SETTINGS_ROWS = [
     title: msg("Default model"),
     to: "/settings/threads",
     scope: "project-defaults",
-    searchTerms: [msg("new thread project provider reasoning effort")],
+    searchTerms: [msg("Project"), msg("new thread workspace provider reasoning effort")],
   },
   {
     id: "fallback-model",
@@ -459,8 +466,9 @@ const SETTINGS_ROWS = [
     title: msg("Sidebar thread rows"),
     to: "/settings/appearance",
     searchTerms: [
+      msg("Project"),
       msg(
-        "customize layout sidebar thread row card line branch worktree environment machine project pull request issues terminals agents hide move",
+        "customize layout sidebar thread row card line branch worktree environment machine workspace pull request issues terminals agents hide move",
       ),
     ],
   },
@@ -546,9 +554,9 @@ const SETTINGS_ROWS = [
   },
   {
     id: "project-grouping",
-    title: msg("Project grouping"),
+    title: msg("Workspace grouping"),
     to: "/settings/general",
-    searchTerms: [msg("combine matching repositories environments sidebar")],
+    searchTerms: [msg("Project"), msg("combine matching repositories environments sidebar")],
   },
   {
     id: "navigation-entries",
@@ -558,9 +566,13 @@ const SETTINGS_ROWS = [
   },
   {
     id: "project-order",
-    title: msg("Project order"),
+    title: msg("Workspace order"),
     to: "/settings/general",
-    searchTerms: [msg("sort projects sidebar manual created recent")],
+    searchTerms: [
+      msg("Project"),
+      msg("Projects"),
+      msg("sort workspaces sidebar manual created recent"),
+    ],
   },
   {
     id: "snooze-options",
@@ -586,7 +598,10 @@ const SETTINGS_ROWS = [
     id: "sidebar-layout",
     title: msg("Sidebar layout"),
     to: "/settings/general",
-    searchTerms: [msg("folders group by project list classic boring sidebar reorder")],
+    searchTerms: [
+      msg("Project"),
+      msg("folders group by workspace list classic boring sidebar reorder"),
+    ],
   },
   {
     id: "working-shelf",
@@ -600,8 +615,9 @@ const SETTINGS_ROWS = [
     to: "/settings/labs",
     scope: "environment-defaults",
     searchTerms: [
+      msg("Projects"),
       msg(
-        "beta group related threads sidebar machines add to group move to group organize by topic projects forks subagents",
+        "beta group related threads sidebar machines add to group move to group organize by topic workspaces forks subagents",
       ),
     ],
   },
@@ -822,10 +838,11 @@ const SETTINGS_ROWS = [
   },
   {
     id: "speech-project-dictionary",
-    title: msg("Project dictionary"),
+    title: msg("Workspace dictionary"),
     to: "/settings/voice",
     scope: "project-defaults",
     searchTerms: [
+      msg("Project"),
       msg("Shared dictionary"),
       msg("speech voice transcription vocabulary shared dictionary team environment glossary"),
     ],
@@ -1168,7 +1185,7 @@ const SETTINGS_ROWS = [
     title: msg("New threads"),
     to: "/settings/threads",
     scope: "project-defaults",
-    searchTerms: [msg("default workspace mode draft local worktree")],
+    searchTerms: [msg("Workspace"), msg("default working folder mode draft local worktree")],
   },
   {
     id: "worktree-submodules",
@@ -1192,10 +1209,10 @@ const SETTINGS_ROWS = [
   },
   {
     id: "add-project-starts-in",
-    title: msg("Add project starts in"),
+    title: msg("Add workspace starts in"),
     to: "/settings/threads",
     scope: "environment-defaults",
-    searchTerms: [msg("base directory folder browser path home")],
+    searchTerms: [msg("Project"), msg("base directory folder browser path home")],
   },
   {
     id: "ghq-clone-layout",
@@ -1291,7 +1308,10 @@ const SETTINGS_ROWS = [
     title: msg("Welcome page"),
     to: "/settings/about",
     primaryEnvironmentOnly: true,
-    searchTerms: [msg("onboarding setup first run getting started agents import projects")],
+    searchTerms: [
+      msg("Projects"),
+      msg("onboarding setup first run getting started agents import workspaces"),
+    ],
   },
   {
     id: "privacy-policy",
@@ -1460,8 +1480,9 @@ const SETTINGS_ROWS = [
     to: "/settings/browser",
     scope: "project-defaults",
     searchTerms: [
+      msg("Project"),
       msg("Agent access"),
-      msg("allow disable enable open drive preview tools sessions project override"),
+      msg("allow disable enable open drive preview tools sessions workspace override"),
     ],
   },
   {
@@ -1618,7 +1639,10 @@ const SETTINGS_ROWS = [
     title: msg("Issue trackers"),
     to: "/settings/source-control",
     scope: "environment-defaults",
-    searchTerms: [msg("linear jira issues tracker team api key connect bind project")],
+    searchTerms: [
+      msg("Project"),
+      msg("linear jira issues tracker team api key connect bind workspace"),
+    ],
   },
   {
     id: "source-control",
@@ -1720,13 +1744,20 @@ const SETTINGS_ROWS = [
     title: msg("Actions"),
     to: "/settings/projects",
     scope: "project-defaults",
-    searchTerms: [msg("commands scripts setup run dev server checkout worktree t3.json import")],
+    searchTerms: [
+      msg("Projects"),
+      msg("commands scripts setup run dev server checkout worktree t3.json import"),
+    ],
   },
   {
     id: "project-repositories",
     title: msg("Repositories"),
     to: "/settings/projects",
-    searchTerms: [msg("tracked folders multi repo workspace code-workspace rescan add folder")],
+    searchTerms: [
+      msg("Project"),
+      msg("Projects"),
+      msg("tracked folders multi repo workspace code-workspace rescan add folder"),
+    ],
   },
   {
     id: "all-clients",
@@ -1770,8 +1801,9 @@ const SETTINGS_ROWS = [
     title: msg("WSL backend"),
     to: "/settings/access",
     searchTerms: [
+      msg("Projects"),
       msg(
-        "windows subsystem linux distro second server projects stop windows backend restart wsl only",
+        "windows subsystem linux distro second server workspaces stop windows backend restart wsl only",
       ),
     ],
     desktopOnly: true,
@@ -1874,8 +1906,9 @@ const SETTINGS_ROWS = [
     title: msg("Load balancing"),
     to: "/settings/connections",
     searchTerms: [
+      msg("Projects"),
       msg(
-        "automatic machine environment resources cpu memory capacity preference weight shared projects",
+        "automatic machine environment resources cpu memory capacity preference weight shared workspaces",
       ),
     ],
   },
@@ -1906,7 +1939,7 @@ const SETTINGS_ROWS = [
     id: "archive",
     title: msg("Archived threads"),
     to: "/settings/archived",
-    searchTerms: [msg("restore reopen deleted history projects")],
+    searchTerms: [msg("Projects"), msg("restore reopen deleted history workspaces")],
   },
 ] as const satisfies ReadonlyArray<SettingsSearchItem>;
 
@@ -1954,7 +1987,7 @@ const SETTINGS_SUBSECTIONS = {
     rows: ["screen-reader-announcements", "screen-reader-window-title"],
   },
   "new-projects": {
-    title: msg("New projects"),
+    title: msg("New workspaces"),
     rows: ["add-project-starts-in", "ghq-clone-layout"],
   },
   "usage-limits": {

@@ -67,8 +67,8 @@ test(
     await screen.getByText("Start", { exact: true }).waitFor({ timeout: 30_000 });
     const palette = screen.getByRole("dialog", "Command palette");
     await browser.keyboard.press("Control+k");
-    await palette.getByRole("combobox").fill("> New project");
-    await palette.getByText("New project", { exact: true }).tap();
+    await palette.getByRole("combobox").fill("> New workspace");
+    await palette.getByText("New workspace", { exact: true }).tap();
     await palette.getByRole("combobox").fill("new-scenario-project");
     await palette.getByRole("button", /^Create \(/).tap();
     await browser.locator("html[data-scenario-create-reply=ready]").waitFor();

@@ -163,7 +163,7 @@ install or update coreutils and ensure its `env` is on your `PATH`.
 
 ### Windows Subsystem for Linux
 
-Choose a WSL distro in **Settings → Sharing & access** to run agents and projects
+Choose a WSL distro in **Settings → Sharing & access** to run agents and workspaces
 there. Install the provider CLIs inside that distro. T3CodeJP installs its own
 server runtime there automatically: the first WSL launch after installing or
 updating the app downloads the matching Linux archive (about 180 MB) from
@@ -179,7 +179,7 @@ architecture (`x64` or `arm64`) from the same release or build, put it in the
 default), and retry. The app checks it against the digest built into the
 installer before using it.
 
-### Open a project from a terminal
+### Open a workspace from a terminal
 
 With the desktop app already running on the same machine:
 
@@ -187,7 +187,7 @@ With the desktop app already running on the same machine:
 t3 app
 ```
 
-This opens a new thread for the current directory, adding the project if needed.
+This opens a new thread for the current directory, adding the workspace if needed.
 Pass a path, such as `t3 app ../my-project`, to open another directory. It requires
 the desktop app, so a standalone server or an SSH session is not enough. If the
 command cannot reach the app, start or update the desktop app and try again.
@@ -195,9 +195,9 @@ command cannot reach the app, start or update the desktop app and try again.
 ### Drop a folder on the sidebar
 
 Drag one or more folders from Finder, Explorer, or your file manager onto the
-sidebar. Each one opens as a project on this computer, the same as `t3 app`.
+sidebar. Each one opens as a workspace on this computer, the same as `t3 app`.
 Files dropped on a thread still attach to that thread. Browsers do not share
-folder paths, so in the web app use **Add project** instead.
+folder paths, so in the web app use **Add workspace** instead.
 
 ## Mobile app
 

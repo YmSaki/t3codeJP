@@ -89,16 +89,16 @@ export function PullRequestListEmptyState({
         <BranchMark joined={false} />
         <EmptyHeader>
           <EmptyTitle>
-            <T>No projects in this workspace</T>
+            <T>No workspaces available</T>
           </EmptyTitle>
           <EmptyDescription>
-            <T>Add a project, and the pull requests from its repository appear here.</T>
+            <T>Add a workspace, and the pull requests from its repository appear here.</T>
           </EmptyDescription>
         </EmptyHeader>
         <EmptyContent>
           <Button size="sm" onClick={() => openCommandPalette({ open: "add-project" })}>
             <PlusIcon className="size-3.5" />
-            <T>Add project</T>
+            <T>Add workspace</T>
           </Button>
         </EmptyContent>
       </Empty>
@@ -122,8 +122,8 @@ export function PullRequestListEmptyState({
       : gt`${{ error: listError.message }} ${plural(
           { count: otherErrorCount },
           {
-            one: part`${{ count: otherErrorCount }} more project could not be searched.`,
-            other: part`${{ count: otherErrorCount }} more projects could not be searched.`,
+            one: part`${{ count: otherErrorCount }} more workspace could not be searched.`,
+            other: part`${{ count: otherErrorCount }} more workspaces could not be searched.`,
           },
         )}`;
 
@@ -190,8 +190,8 @@ export function PullRequestListEmptyState({
         <EmptyDescription>
           {errorDetail ??
             (filtered
-              ? gt`Widen the state, involvement or project filter to see more.`
-              : gt`Pull requests from every project in this workspace appear here.`)}
+              ? gt`Widen the state, involvement or workspace filter to see more.`
+              : gt`Pull requests from all workspaces appear here.`)}
         </EmptyDescription>
       </EmptyHeader>
       <div className="flex flex-wrap justify-center gap-2">

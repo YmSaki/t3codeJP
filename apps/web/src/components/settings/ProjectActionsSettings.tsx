@@ -184,7 +184,7 @@ export function ProjectActionsSettings() {
       title={isEnvironmentScope ? gt`Default actions` : gt`Actions`}
       description={
         isEnvironmentScope
-          ? gt`Inherited by every project on this environment unless overridden.`
+          ? gt`Inherited by every workspace on this environment unless overridden.`
           : undefined
       }
       headerAction={
@@ -220,7 +220,7 @@ export function ProjectActionsSettings() {
         }
         description={
           isEnvironmentScope
-            ? gt`Runs in each project's checkout or worktree, with an optional shortcut.`
+            ? gt`Runs in each workspace's checkout or worktree, with an optional shortcut.`
             : gt`Runs in this checkout or its worktree, with an optional shortcut.`
         }
         onResetOverride={() => void persist(() => null)}

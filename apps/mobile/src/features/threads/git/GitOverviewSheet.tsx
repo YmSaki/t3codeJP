@@ -553,7 +553,7 @@ function GitOverviewSheetContent(props: GitOverviewSheetProps) {
             <ListRow
               icon="pin.slash"
               label={gt`Remove from this thread`}
-              description={gt`The repository stays tracked by the project`}
+              description={gt`The repository stays tracked by the workspace`}
               disabled={busy}
               onPress={() => {
                 unpinRepositoryFromThread(threadRef, repository.key);
