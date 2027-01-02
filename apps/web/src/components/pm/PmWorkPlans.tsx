@@ -17,6 +17,7 @@ import { randomUUID } from "~/lib/utils";
 import { pmBoardEnvironment } from "~/state/pmBoard";
 import { useEnvironmentQuery } from "~/state/query";
 import { useAtomCommand } from "~/state/use-atom-command";
+import { PmWorkPlanReservations } from "./PmWorkPlanReservations";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 
@@ -43,8 +44,8 @@ export function PmWorkPlans({
 }: Target & { available: boolean }) {
   const gt = useGT();
   const m = useMessages();
-  const estimates =
-    useServerConfigs().get(environmentId)?.environment.capabilities.pmWorklog === true;
+  const capabilities = useServerConfigs().get(environmentId)?.environment.capabilities;
+  const estimates = capabilities?.pmWorklog === true;
   const [selection, select] = useState<{ planId: string; revision?: number } | null>(null);
   const [editing, edit] = useState<PmWorkPlan | null | undefined>(undefined);
   const canSave = useAtomValue(pmBoardEnvironment.saveWorkPlan.permissionAtom(environmentId));
@@ -156,6 +157,14 @@ export function PmWorkPlans({
                 <strong>
                   {plan.title} · {plan.total}
                 </strong>
+              ) : null}
+              {capabilities?.pmWorkReservations && plan.revision === latest.revision ? (
+                <PmWorkPlanReservations
+                  key={plan.planId}
+                  environmentId={environmentId}
+                  plan={plan}
+                  onConflict={plans.refresh}
+                />
               ) : null}
               {plan.packages.map((wp) => (
                 <details key={wp.wpId} className="border-t border-border pt-2 wrap-anywhere">

@@ -9,6 +9,8 @@ import {
   ThreadId,
 } from "@t3tools/contracts/baseSchemas";
 import {
+  type PmChangeReservation,
+  type PmWorkReservation,
   type PmSaveWorkPlanInput,
   type PmWorkPlan,
   type PmBoardDelegatedTask,
@@ -165,6 +167,10 @@ export interface PmStopAllWorkersResult {
 export class PmService extends Context.Service<
   PmService,
   {
+    readonly readReservations: PmStore.PmStore["Service"]["readReservations"];
+    readonly changeReservation: (
+      input: PmChangeReservation,
+    ) => Effect.Effect<PmWorkReservation, PmWorkPlanError>;
     readonly listWorkPlans: PmStore.PmStore["Service"]["listWorkPlans"];
     readonly getWorkPlan: PmStore.PmStore["Service"]["getWorkPlan"];
     readonly saveWorkPlan: (
@@ -722,6 +728,22 @@ export const make = Effect.fn("PmService.make")(function* (serviceOptions?: PmSe
     );
   });
 
+  const readReservations: PmService["Service"]["readReservations"] = Effect.fn(
+    "PmService.readReservations",
+  )(function* (input) {
+    if (input.environmentId !== serviceOptions?.localEnvironmentId)
+      return yield* new PmWorkPlanError({ reason: "unavailable" });
+    return yield* store.readReservations(input);
+  });
+  const changeReservation: PmService["Service"]["changeReservation"] = Effect.fn(
+    "PmService.changeReservation",
+  )(function* (input) {
+    if (input.environmentId !== serviceOptions?.localEnvironmentId)
+      return yield* new PmWorkPlanError({ reason: "unavailable" });
+    const hash = NodeCrypto.createHash("sha256").update(stableStringify(input)).digest("hex");
+    return yield* store.changeReservation(input, hash, ThreadId.make(yield* randomUuidV4));
+  });
+
   const readWorklog: PmService["Service"]["readWorklog"] = Effect.fn("PmService.readWorklog")(
     function* (input) {
       if (input.environmentId !== serviceOptions?.localEnvironmentId)
@@ -738,6 +760,8 @@ export const make = Effect.fn("PmService.make")(function* (serviceOptions?: PmSe
   );
 
   return PmService.of({
+    readReservations,
+    changeReservation,
     listWorkPlans: store.listWorkPlans,
     getWorkPlan: store.getWorkPlan,
     saveWorkPlan,
