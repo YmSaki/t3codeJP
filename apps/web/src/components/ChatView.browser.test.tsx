@@ -230,6 +230,7 @@ function installChatStyles() {
 
 it("requires review before starting a profiled thread and retries the same launch without sending the draft", async () => {
   using _style = installChatStyles();
+  await page.viewport(1400, 900);
   const selection = {
     instanceId: ProviderInstanceId.make("codex"),
     model: "gpt-5.4",
@@ -268,10 +269,6 @@ it("requires review before starting a profiled thread and retries the same launc
     Effect.succeed(preview),
   );
   const launches: unknown[] = [];
-  using firstSend = holdRpc<OrchestrationV2ThreadLaunchInput>(
-    ORCHESTRATION_V2_WS_METHODS.launchThread,
-    Effect.fail(new LaunchRefused()),
-  );
   using _launch = answerRpc(ORCHESTRATION_V2_WS_METHODS.launchProfileThread, (input) => {
     launches.push(input);
     return launches.length === 1
@@ -333,13 +330,14 @@ it("requires review before starting a profiled thread and retries the same launc
   await insertText("First review");
   await userEvent.keyboard("{Enter}");
   await vi.waitFor(() =>
-    expect(firstSend.calls[0]).toMatchObject({
-      threadId: target.id,
-      reuseExistingThread: true,
-      modelSelection: selection,
-    }),
+    expect(dispatchedCommands()).toContainEqual(
+      expect.objectContaining({
+        type: "message.dispatch",
+        threadId: target.id,
+        modelSelection: selection,
+      }),
+    ),
   );
-  firstSend.release();
   await app.router.navigate({ to: `/draft/${draftId}` });
   await expect.element(editor).toHaveTextContent("Keep this as a draft");
 });
