@@ -636,7 +636,7 @@ export function PmControlPanel(props: PmControlPanelProps) {
                           ) : null}
                         </button>
                         {canOpen && worker.environmentId !== props.environmentId ? (
-                          <p className="text-xs text-muted-foreground">{gt`Answer remote questions in the task thread. They bypass the PM.`}</p>
+                          <p className="text-xs text-muted-foreground">{gt`Open the remote thread for questions. PM decision tracking is local only.`}</p>
                         ) : null}
                         {canOpen ? (
                           <PmThreadLinks
@@ -696,7 +696,7 @@ export function PmControlPanel(props: PmControlPanelProps) {
                         ) : null}
                       </button>
                       {canOpen && task.environmentId !== props.environmentId ? (
-                        <p className="text-xs text-muted-foreground">{gt`Answer remote questions in the task thread. They bypass the PM.`}</p>
+                        <p className="text-xs text-muted-foreground">{gt`Open the remote thread for questions. PM decision tracking is local only.`}</p>
                       ) : canOpen && task.question ? (
                         <DelegatedDecision question={task.question} />
                       ) : null}

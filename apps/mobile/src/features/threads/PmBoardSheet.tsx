@@ -338,7 +338,7 @@ export function PmBoardSheet({
                         onPress={() => openThread(worker)}
                       />
                       {canOpen && worker.environmentId !== environmentId ? (
-                        <Text className="px-3 text-xs">{gt`Answer remote questions in the task thread. They bypass the PM.`}</Text>
+                        <Text className="px-3 text-xs">{gt`Open the remote thread for questions. PM decision tracking is local only.`}</Text>
                       ) : null}
                       {canOpen ? (
                         <PmThreadLinks
@@ -377,7 +377,7 @@ export function PmBoardSheet({
                           }
                         />
                         {canOpen && task.environmentId !== environmentId ? (
-                          <Text className="px-3 text-xs">{gt`Answer remote questions in the task thread. They bypass the PM.`}</Text>
+                          <Text className="px-3 text-xs">{gt`Open the remote thread for questions. PM decision tracking is local only.`}</Text>
                         ) : canOpen && task.question ? (
                           <DelegatedDecision question={task.question} />
                         ) : null}

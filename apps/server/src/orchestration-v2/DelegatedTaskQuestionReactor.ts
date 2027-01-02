@@ -271,13 +271,23 @@ const make = Effect.gen(function* () {
             )
               continue;
             const id = RuntimeRequestId.make(message.id.slice(prefix.length));
-            const request = yield* projections.getRuntimeRequest(source.childThreadId, id);
-            if (
-              request?.blocking &&
-              request.status === "pending" &&
-              request.escalation === undefined
-            )
-              yield* escalate(event.threadId, source.childThreadId, id);
+            const child = source.childThreadId;
+            yield* projections.getRuntimeRequest(child, id).pipe(
+              Effect.flatMap((request) =>
+                request?.blocking &&
+                request.status === "pending" &&
+                request.escalation === undefined
+                  ? escalate(event.threadId, child, id)
+                  : Effect.void,
+              ),
+              Effect.catchCause((cause) =>
+                Effect.logWarning("Escalating an unanswered delegated question failed", {
+                  threadId: child,
+                  requestId: id,
+                  cause,
+                }),
+              ),
+            );
           }
         }
         if (!["completed", "failed", "waiting"].includes(event.payload.status)) return;

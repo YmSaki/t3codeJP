@@ -89,10 +89,14 @@ export function isDetailBehindShell(detailRun: RunState | null, shellRun: RunSta
 export function announcedRun(
   activityRun: (RunState & { readonly startedAt: string | null }) | null,
   runs: ReadonlyArray<OrchestrationV2Run>,
+  awaitingDelegator = false,
 ): RunState | null {
-  if (activityRun?.status !== "cancelled" || activityRun.startedAt !== null) return activityRun;
+  if (activityRun?.status !== "cancelled" || activityRun.startedAt !== null)
+    return awaitingDelegator && activityRun?.status === "completed" ? null : activityRun;
   const run = latestExecutedRun(runs);
-  return run === null ? null : { runId: run.id, status: run.status };
+  return run === null || (awaitingDelegator && run.status === "completed")
+    ? null
+    : { runId: run.id, status: run.status };
 }
 
 /**

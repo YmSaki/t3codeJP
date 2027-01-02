@@ -421,10 +421,11 @@ export const makePmRuntimeOptions = (deps: PmRuntimeDeps): PmService.PmServiceOp
   return {
     launchWorker,
     stopWorker,
-    listDelegatedTasks: (pmThreadId, workers) =>
+    listDelegatedTasks: (pmThreadId, workers, includeQuestions) =>
       threads
         .listDirectAppOwnedTasks(pmThreadId, {
           finishedLimit: PM_BOARD_FINISHED_DELEGATION_LIMIT,
+          includeQuestions,
           excludedLocalThreadIds: workers
             .filter((worker) => worker.environmentId === deps.hereEnvironmentId)
             .map((worker) => worker.workerThreadId),

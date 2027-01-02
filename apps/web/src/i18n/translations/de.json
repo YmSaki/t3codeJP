@@ -10445,7 +10445,7 @@
   "61a07319484ed951": "Benutzer hat geantwortet",
   "8f902cf4bcc79908": "Arbeit fortgesetzt",
   "3c4e0973427d8b54": "Warten auf den Auftraggeber",
-  "67ac1fd2bedb7963": "Beantworte Fragen aus anderen Umgebungen im Aufgaben-Thread. Sie gehen nicht über den PM.",
+  "e9eea24eb6999f18": "Öffne bei Fragen den Remote-Thread. PM-Entscheidungen werden nur lokal nachverfolgt.",
   "47c588582842fc81": "Could not stop active workers",
   "ac2c4ca1c07970d8": "PM workers stopped",
   "fe215d893a9ae223": ["Stopped ", ["count"], " active workers and activated the kill switch."],

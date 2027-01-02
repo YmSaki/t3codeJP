@@ -4476,7 +4476,12 @@ export default function ChatView(props: ChatViewProps) {
                   runs={serverProjection?.runs ?? []}
                   latestRun={activeActivityRun}
                   composerChecklistId={workChecklist?.id ?? null}
-                  announcedRun={announcedRun(activeActivityRun, serverProjection?.runs ?? [])}
+                  announcedRun={announcedRun(
+                    activeActivityRun,
+                    serverProjection?.runs ?? [],
+                    activePendingUserInput?.awaitingDelegator ||
+                      activeThreadShell?.source.pendingRuntimeRequest?.awaitingDelegator,
+                  )}
                   detailBehindShell={isDetailBehindShell(
                     activeLatestRun,
                     activeThreadShell?.latestRun ?? null,

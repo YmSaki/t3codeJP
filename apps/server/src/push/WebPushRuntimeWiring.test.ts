@@ -44,7 +44,7 @@ const requestUpdated = (
   id: string,
   kind: string,
   status: string,
-  decision: { blocking: true; escalation?: null } | undefined = undefined,
+  decision?: { blocking: true; escalation?: null },
 ) =>
   decodeEvent({
     ...base,

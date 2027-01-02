@@ -6008,7 +6008,7 @@
   "61a07319484ed951": "User answered",
   "8f902cf4bcc79908": "Work resumed",
   "3c4e0973427d8b54": "Waiting for delegator",
-  "67ac1fd2bedb7963": "Answer remote questions in the task thread. They bypass the PM.",
+  "e9eea24eb6999f18": "Open the remote thread for questions. PM decision tracking is local only.",
   "0ced932c4cb4e668": ["Choose environment, ", ["label"], ", Offline"],
   "bfb9a8421ee70d25": ["Choose environment, ", ["label"], ", Connected"],
   "df5fdc7a4d8c2be3": ["on ", { "i": 1, "v": "v" }],

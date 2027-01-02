@@ -427,6 +427,7 @@ export function useThreadComposerState(input: {
   const selectedThreadAnnouncedRun = announcedRun(
     selectedThreadActivityRun,
     selectedThreadProjection?.projection.runs ?? [],
+    selectedThreadShell?.source.pendingRuntimeRequest?.awaitingDelegator,
   );
   const selectedThreadDetailBehindShell = isDetailBehindShell(
     selectedThreadProjection ? detailLatestRun : null,

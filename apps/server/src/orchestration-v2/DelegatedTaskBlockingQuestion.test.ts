@@ -620,9 +620,34 @@ it.layer(layerTest)("delegated task blocking questions", (it) => {
             event,
           ],
         });
-        if (via === "event")
-          yield* (yield* DelegatedTaskQuestionReactor.DelegatedTaskQuestionReactor).handle(event);
-        else yield* reactToRequest(seeded, id);
+        if (via === "event") {
+          const earlier = RuntimeRequestId.make("already-answered");
+          yield* (yield* EventSink.EventSinkV2).write({
+            events: [
+              {
+                id: EventId.make("racing-steer"),
+                type: "message.updated",
+                threadId,
+                runId: run.id,
+                occurredAt,
+                payload: {
+                  ...message,
+                  id: MessageId.make(`message:delegated-task-question:${threadId}:${earlier}`),
+                  runId: run.id,
+                  createdAt: DateTime.subtract(message.createdAt, { seconds: 1 }),
+                },
+              },
+            ],
+          });
+          const reactor = yield* isolatedReactor({
+            projections: (store) => ({
+              ...store,
+              getRuntimeRequest: (child, requestId) =>
+                store.getRuntimeRequest(child, requestId === earlier ? id : requestId),
+            }),
+          });
+          yield* reactor.handle(event);
+        } else yield* reactToRequest(seeded, id);
         assert.isNull((yield* projections.getRuntimeRequest(seeded.childThreadId, id))?.escalation);
       }),
   );

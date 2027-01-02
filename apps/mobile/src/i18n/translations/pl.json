@@ -6960,7 +6960,7 @@
   "61a07319484ed951": "Odpowiedź użytkownika",
   "8f902cf4bcc79908": "Wznowiono pracę",
   "3c4e0973427d8b54": "Oczekiwanie na decyzję zlecającego",
-  "67ac1fd2bedb7963": "Na pytania zdalne odpowiedz w wątku zadania. Nie trafiają one do PM.",
+  "e9eea24eb6999f18": "Sprawdź pytania w zdalnym wątku. Śledzenie decyzji PM jest dostępne tylko lokalnie.",
   "0ced932c4cb4e668": ["Wybierz środowisko, ", ["label"], ", Offline"],
   "bfb9a8421ee70d25": ["Wybierz środowisko, ", ["label"], ", Połączono"],
   "df5fdc7a4d8c2be3": ["na ", { "i": 1, "v": "v" }],

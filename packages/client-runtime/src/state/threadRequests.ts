@@ -546,6 +546,13 @@ export function makeThreadRequestsResolvedAnnouncer(
   };
 }
 
+const decisionPriority = (input: ThreadPendingUserInput) =>
+  input.awaitingDelegator ? 2 : input.escalation !== undefined ? 0 : 1;
+
+export function comparePendingUserInputs(a: ThreadPendingUserInput, b: ThreadPendingUserInput) {
+  return decisionPriority(a) - decisionPriority(b) || a.createdAt.localeCompare(b.createdAt);
+}
+
 export function derivePendingThreadRequests(
   projection: Pick<ThreadStructure, "runtimeRequests" | "turnItems">,
 ): PendingThreadRequests {
@@ -606,7 +613,7 @@ export function derivePendingThreadRequests(
     });
   }
 
-  userInputs.sort((a, b) => Number(!!a.awaitingDelegator) - Number(!!b.awaitingDelegator));
+  userInputs.sort(comparePendingUserInputs);
   return { approvals, userInputs };
 }
 
