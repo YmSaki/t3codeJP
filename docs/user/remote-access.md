@@ -626,6 +626,17 @@ copy. The Worklog page lists each machine it sees only through a link and when
 that machine last synced (in the filter menu on web and desktop). A machine on
 an older version that cannot share its worklog is marked as needing an update.
 
+### Open related work from the PM Board
+
+Select a worker or delegated task to open its thread. The board also shows
+issue and pull request links from threads you can read when their details
+are available. A task without a thread has no thread to open.
+
+To add links to a work package, edit the plan on web or desktop. Paste full
+HTTPS issue or pull request URLs from supported public hosts, separated by
+commas. A number like `#7` stays plain text because the plan can cover more
+than one repository.
+
 ### Compare a work package with its estimate
 
 Connect directly to the machine that owns the plan and the runs. On web or

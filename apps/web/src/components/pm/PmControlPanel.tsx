@@ -33,6 +33,7 @@ import {
 } from "lucide-react";
 import { useState } from "react";
 
+import { PmThreadLinks } from "./PmReferences";
 import { PmWorkPlans } from "./PmWorkPlans";
 import { useNowMinuteMs } from "~/hooks/useNowMinute";
 import {
@@ -138,6 +139,7 @@ export function PmControlPanel(props: PmControlPanelProps) {
   const actions = usePmBoardActions();
 
   const canReadPlans = useEnvironmentScope(props.environmentId, AuthOrchestrationReadScope);
+  const canOpen = canReadPlans && error === null && board?.pmThreadId === props.pmThreadId;
   const readDenied = useEnvironmentScopeDenied(props.environmentId, AuthOrchestrationReadScope);
   const canStopAll = useAtomValue(pmBoardEnvironment.stopAll.permissionAtom(props.environmentId));
   const canToggleKillSwitch = useAtomValue(
@@ -380,9 +382,12 @@ export function PmControlPanel(props: PmControlPanelProps) {
             </Alert>
           ) : null}
 
+          {board?.role === "pm" && canOpen ? (
+            <PmThreadLinks environmentId={props.environmentId} threadId={props.pmThreadId} />
+          ) : null}
           {(board === null || board.role === "pm") && capabilities?.pmWorkPlans && !readDenied ? (
             <PmWorkPlans
-              available={canReadPlans && board?.role === "pm" && error === null}
+              available={canOpen && board?.role === "pm"}
               key={JSON.stringify([props.environmentId, props.pmThreadId])}
               environmentId={props.environmentId}
               pmThreadId={props.pmThreadId}
@@ -511,7 +516,9 @@ export function PmControlPanel(props: PmControlPanelProps) {
                       </ul>
                     ) : null}
                     <div className="flex flex-wrap justify-end gap-1.5">
-                      {props.onAnswerPendingWorker !== undefined ? (
+                      {canOpen &&
+                      item.worker !== null &&
+                      props.onAnswerPendingWorker !== undefined ? (
                         <Button
                           size="xs"
                           variant="outline"
@@ -520,7 +527,7 @@ export function PmControlPanel(props: PmControlPanelProps) {
                           <T>Respond</T>
                         </Button>
                       ) : null}
-                      {item.worker !== null && props.onOpenWorkerThread !== undefined ? (
+                      {canOpen && item.worker !== null && props.onOpenWorkerThread !== undefined ? (
                         <Button
                           size="xs"
                           variant="default"
@@ -569,60 +576,71 @@ export function PmControlPanel(props: PmControlPanelProps) {
                     );
                     const bucket = classifyPmWorkerBucket(worker.status);
                     return (
-                      <button
-                        key={worker.threadId}
-                        type="button"
-                        onClick={() => props.onOpenWorkerThread?.(worker)}
-                        className="flex w-full cursor-pointer flex-col gap-1.5 rounded-lg border border-border bg-card p-2.5 text-left transition-colors hover:bg-accent/50 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+                      <div
+                        key={JSON.stringify([worker.environmentId, worker.threadId])}
+                        className="space-y-1"
                       >
-                        <div className="flex items-start justify-between gap-2">
-                          <div className="min-w-0 flex-1">
-                            <div className="flex flex-wrap items-center gap-1.5">
-                              <span className="truncate text-xs font-medium text-foreground">
-                                {worker.title}
-                              </span>
-                              <Badge variant={STATUS_BADGE_VARIANT[worker.status]} size="sm">
-                                {statusLabel(worker.status, gt)}
-                              </Badge>
-                            </div>
-                            <div className="mt-1 flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
-                              <Badge variant="outline" size="sm">
-                                {environmentLabel(worker.environmentId)}
-                              </Badge>
-                              {worker.targetRepoRole !== null ? (
-                                <Badge variant="secondary" size="sm">
-                                  {metaProjectRoleLabel(worker.targetRepoRole, gt)}
-                                </Badge>
-                              ) : null}
-                              <span>
-                                <T>
-                                  <Var>{worker.turnCount}</Var> turns
-                                </T>
-                              </span>
-                              {elapsed !== null ? (
-                                <span className="inline-flex items-center gap-0.5">
-                                  <ClockIcon className="size-3" aria-hidden />
-                                  {elapsed}
+                        <button
+                          disabled={!canOpen || !props.onOpenWorkerThread}
+                          type="button"
+                          onClick={() => props.onOpenWorkerThread?.(worker)}
+                          className="flex w-full cursor-pointer flex-col gap-1.5 rounded-lg border border-border bg-card p-2.5 text-left transition-colors hover:bg-accent/50 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+                        >
+                          <div className="flex items-start justify-between gap-2">
+                            <div className="min-w-0 flex-1">
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <span className="truncate text-xs font-medium text-foreground">
+                                  {worker.title}
                                 </span>
-                              ) : null}
+                                <Badge variant={STATUS_BADGE_VARIANT[worker.status]} size="sm">
+                                  {statusLabel(worker.status, gt)}
+                                </Badge>
+                              </div>
+                              <div className="mt-1 flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
+                                <Badge variant="outline" size="sm">
+                                  {environmentLabel(worker.environmentId)}
+                                </Badge>
+                                {worker.targetRepoRole !== null ? (
+                                  <Badge variant="secondary" size="sm">
+                                    {metaProjectRoleLabel(worker.targetRepoRole, gt)}
+                                  </Badge>
+                                ) : null}
+                                <span>
+                                  <T>
+                                    <Var>{worker.turnCount}</Var> turns
+                                  </T>
+                                </span>
+                                {elapsed !== null ? (
+                                  <span className="inline-flex items-center gap-0.5">
+                                    <ClockIcon className="size-3" aria-hidden />
+                                    {elapsed}
+                                  </span>
+                                ) : null}
+                              </div>
                             </div>
+                            {canOpen && props.onOpenWorkerThread !== undefined ? (
+                              <ChevronRightIcon
+                                className="mt-0.5 size-4 shrink-0 text-muted-foreground"
+                                aria-hidden
+                              />
+                            ) : null}
                           </div>
-                          {props.onOpenWorkerThread !== undefined ? (
-                            <ChevronRightIcon
-                              className="mt-0.5 size-4 shrink-0 text-muted-foreground"
-                              aria-hidden
-                            />
+                          {worker.lastMessagePreview !== null &&
+                          worker.lastMessagePreview.trim() !== "" ? (
+                            <p className="line-clamp-2 text-xs text-muted-foreground">
+                              {bucket === "waiting"
+                                ? resolveMessage(worker.lastMessagePreview)
+                                : worker.lastMessagePreview}
+                            </p>
                           ) : null}
-                        </div>
-                        {worker.lastMessagePreview !== null &&
-                        worker.lastMessagePreview.trim() !== "" ? (
-                          <p className="line-clamp-2 text-xs text-muted-foreground">
-                            {bucket === "waiting"
-                              ? resolveMessage(worker.lastMessagePreview)
-                              : worker.lastMessagePreview}
-                          </p>
+                        </button>
+                        {canOpen ? (
+                          <PmThreadLinks
+                            environmentId={worker.environmentId}
+                            threadId={worker.threadId}
+                          />
                         ) : null}
-                      </button>
+                      </div>
                     );
                   })}
                 </div>
@@ -639,38 +657,44 @@ export function PmControlPanel(props: PmControlPanelProps) {
                 {delegations.tasks.map((task) => {
                   const threadId = task.threadId;
                   return (
-                    <button
-                      key={task.taskId}
-                      type="button"
-                      disabled={threadId === null || props.onOpenDelegatedTask === undefined}
-                      onClick={() => props.onOpenDelegatedTask?.(task)}
-                      className="flex w-full cursor-pointer items-center justify-between gap-2 rounded-lg border border-border bg-card p-2.5 text-left transition-colors hover:bg-accent/50 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:cursor-default disabled:hover:bg-card"
-                    >
-                      <div className="flex min-w-0 flex-wrap items-center gap-1.5">
-                        <span className="truncate text-xs font-medium text-foreground">
-                          {task.title ?? threadId ?? task.taskId}
-                        </span>
-                        <Badge variant={TASK_STATUS_BADGE_VARIANT[task.status]} size="sm">
-                          {taskStatusLabel(task.status, gt)}
-                        </Badge>
-                        {task.label !== null ? (
-                          <Badge variant="outline" size="sm">
-                            {task.label}
+                    <div key={task.taskId} className="space-y-1">
+                      <button
+                        type="button"
+                        disabled={
+                          !canOpen || threadId === null || props.onOpenDelegatedTask === undefined
+                        }
+                        onClick={() => props.onOpenDelegatedTask?.(task)}
+                        className="flex w-full cursor-pointer items-center justify-between gap-2 rounded-lg border border-border bg-card p-2.5 text-left transition-colors hover:bg-accent/50 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:cursor-default disabled:hover:bg-card"
+                      >
+                        <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+                          <span className="truncate text-xs font-medium text-foreground">
+                            {task.title ?? threadId ?? task.taskId}
+                          </span>
+                          <Badge variant={TASK_STATUS_BADGE_VARIANT[task.status]} size="sm">
+                            {taskStatusLabel(task.status, gt)}
                           </Badge>
+                          {task.label !== null ? (
+                            <Badge variant="outline" size="sm">
+                              {task.label}
+                            </Badge>
+                          ) : null}
+                          {!task.stoppable && isOrchestrationV2WorkActive(task.status) ? (
+                            <Badge variant="warning" size="sm">
+                              <T>Stop all cannot reach it</T>
+                            </Badge>
+                          ) : null}
+                        </div>
+                        {canOpen && threadId !== null && props.onOpenDelegatedTask !== undefined ? (
+                          <ChevronRightIcon
+                            className="size-4 shrink-0 text-muted-foreground"
+                            aria-hidden
+                          />
                         ) : null}
-                        {!task.stoppable && isOrchestrationV2WorkActive(task.status) ? (
-                          <Badge variant="warning" size="sm">
-                            <T>Stop all cannot reach it</T>
-                          </Badge>
-                        ) : null}
-                      </div>
-                      {threadId !== null && props.onOpenDelegatedTask !== undefined ? (
-                        <ChevronRightIcon
-                          className="size-4 shrink-0 text-muted-foreground"
-                          aria-hidden
-                        />
+                      </button>
+                      {threadId !== null && canOpen ? (
+                        <PmThreadLinks environmentId={task.environmentId} threadId={threadId} />
                       ) : null}
-                    </button>
+                    </div>
                   );
                 })}
               </div>

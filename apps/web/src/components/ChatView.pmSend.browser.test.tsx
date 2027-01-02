@@ -680,7 +680,23 @@ it.each([
 
 it("keeps the draft and retry ID across board errors and changes in write access", async () => {
   const thread = threadWithHistory("pm-plans", 1);
-  using _environment = installFakeEnvironment([thread], { pmWorkPlans: true });
+  const workerUrl = "https://github.com/worker/app/pull/7";
+  const worker = {
+    ...threadWithHistory("pm-worker", 1),
+    pullRequests: [
+      {
+        host: "github.com",
+        repository: "worker/app",
+        number: 7,
+        source: "created",
+        url: workerUrl,
+        linkedAt: "2026-03-17T19:12:28.000Z",
+        snapshot: null,
+        stack: null,
+      },
+    ],
+  } as const;
+  using _environment = installFakeEnvironment([thread, worker], { pmWorkPlans: true });
   let offline = false;
   using _board = answerRpc(WS_METHODS.pmGetBoard, () =>
     offline
@@ -699,11 +715,27 @@ it("keeps the draft and retry ID across board errors and changes in write access
           },
           killSwitchActive: false,
           delegatedTurnCount: 0,
-          workers: [],
+          workers: [
+            {
+              environmentId: ENVIRONMENT_ID,
+              threadId: worker.id,
+              projectId: PROJECT_ID,
+              title: worker.title,
+              status: "completed",
+              targetRepoRole: null,
+              providerInstanceId: null,
+              turnCount: 1,
+              lastMessagePreview: null,
+              startedAt: null,
+              updatedAt: "2026-03-17T19:12:28.000Z",
+            },
+          ],
           generatedAt: "2026-03-17T19:12:28.000Z",
           pendingQuestions: [],
         }),
   );
+  const issueUrl = "https://github.com/one/app/issues/7";
+  const prUrl = "https://github.com/two/app/pull/7";
   const latest = {
     pmThreadId: thread.id,
     planId: "release",
@@ -721,7 +753,7 @@ it("keeps the draft and retry ID across board errors and changes in write access
         requirement: "Access",
         specification: "Keyboard",
         dependencies: [],
-        issues: [],
+        issues: ["#7", issueUrl, prUrl],
         stage: "preparing",
         waiting: null,
         withdrawn: false,
@@ -748,6 +780,12 @@ it("keeps the draft and retry ID across board errors and changes in write access
   const button = (name: string) => page.getByRole("button", { name, exact: true });
   const title = page.getByLabelText("Plan name");
   await button("PM Board").click();
+  const workerLink = page.getByRole("link", { name: workerUrl, exact: true });
+  await expect.element(workerLink).toHaveAttribute("href", workerUrl);
+  const issue = page.getByRole("link", { name: issueUrl });
+  await expect.element(issue).toHaveAttribute("href", issueUrl);
+  await expect.element(page.getByRole("link", { name: prUrl })).toHaveAttribute("href", prUrl);
+  await expect.element(page.getByRole("link", { name: "#7", exact: true })).not.toBeInTheDocument();
   await button("Edit plan").click();
   await title.fill("Edited release");
   await button("Save").click();
@@ -758,8 +796,10 @@ it("keeps the draft and retry ID across board errors and changes in write access
   await button("Refresh PM board").click();
   await expect.element(page.getByText("Could not load PM board")).toBeVisible();
   await expect.element(title).not.toBeVisible();
+  await expect.element(workerLink).not.toBeInTheDocument();
   offline = false;
   await button("Refresh PM board").click();
+  await expect.element(workerLink).toHaveAttribute("href", workerUrl);
   await expect.element(title).toHaveValue("Edited release");
   appAtomRegistry.set(writable, false);
   await expect.element(button("Save")).toBeDisabled();
@@ -775,7 +815,9 @@ it("keeps the draft and retry ID across board errors and changes in write access
   await expect
     .element(page.getByText("Keyboard navigation", { exact: false }))
     .not.toBeInTheDocument();
+  await expect.element(issue).not.toBeInTheDocument();
   await button("Latest").click();
+  await expect.element(issue).toHaveAttribute("href", issueUrl);
   await expect.element(button("Edit plan")).toBeVisible();
   await expect.element(page.getByText("Keyboard navigation", { exact: false })).toBeVisible();
 });
