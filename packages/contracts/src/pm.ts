@@ -269,7 +269,11 @@ const workPackageFields = {
   requirement: planText,
   specification: planText,
   dependencies: Schema.Array(planKey).check(Schema.isMaxLength(256)),
-  issues: Schema.Array(planKey.check(Schema.isPattern(/^[^,]+$/u))).check(Schema.isMaxLength(64)),
+  issues: Schema.Array(planText.check(Schema.isPattern(/^[^,]+$/u))).check(
+    Schema.isMaxLength(64),
+    // Allow full URLs without increasing the previous per-package budget of 64 short references.
+    Schema.makeFilter((items) => items.reduce((size, item) => size + item.length, 0) <= 64 * 128),
+  ),
   stage: PmWorkStage,
   waiting: Schema.NullOr(planText),
   withdrawn: Schema.Boolean,

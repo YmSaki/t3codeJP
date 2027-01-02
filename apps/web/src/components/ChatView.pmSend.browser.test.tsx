@@ -734,8 +734,8 @@ it("keeps the draft and retry ID across board errors and changes in write access
           pendingQuestions: [],
         }),
   );
-  const issueUrl = "https://github.com/one/app/issues/7";
-  const prUrl = "https://github.com/two/app/pull/7";
+  const issueUrl = `https://github.com/${"owner".repeat(7)}/${"repository".repeat(9)}/issues/7`;
+  const prUrl = `https://gitlab.com/${"group/".repeat(18)}project/-/merge_requests/7`;
   const latest = {
     pmThreadId: thread.id,
     planId: "release",
@@ -809,6 +809,7 @@ it("keeps the draft and retry ID across board errors and changes in write access
   await button("Save").click();
   await vi.waitFor(() => expect(saves).toHaveLength(2));
   expect(saves[1]).toEqual(saves[0]);
+  expect(saves[0]?.packages[0]?.issues).toEqual(["#7", issueUrl, prUrl]);
   await button("Cancel").click();
   await button("Previous").click();
   await expect.element(button("Retry")).toBeVisible();

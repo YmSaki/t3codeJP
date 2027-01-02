@@ -1048,6 +1048,10 @@ it.effect("keeps PM plan revisions atomic across retries, stale edits and change
     yield* pm.setThreadRole({ threadId: pmThreadId, role: "pm" });
     yield* migrate207;
     yield* sql`CREATE TABLE orchestration_v2_projection_threads (thread_id TEXT PRIMARY KEY, deleted_at TEXT)`;
+    const references = [
+      `https://github.com/${"owner".repeat(7)}/${"repository".repeat(9)}/issues/156`,
+      `https://gitlab.com/${"group/".repeat(18)}project/-/merge_requests/163`,
+    ];
     const request: PmSaveWorkPlanInput = {
       pmThreadId,
       commandId: CommandId.make("plan-create"),
@@ -1062,7 +1066,7 @@ it.effect("keeps PM plan revisions atomic across retries, stale edits and change
         requirement: "Accessible",
         specification: "Keyboard support",
         dependencies: i === 0 ? [] : ["156"],
-        issues: [i === 1 ? "#156" : "#" + key],
+        issues: i === 0 ? references : [i === 1 ? "#156" : "#" + key],
         stage: i === 0 ? "review" : i === 1 || i === 4 ? "implementing" : "preparing",
         waiting: i === 2 ? "Install" : null,
         withdrawn: false,
@@ -1121,6 +1125,7 @@ it.effect("keeps PM plan revisions atomic across retries, stale edits and change
     expect(latest.revision).toBe(2);
     expect(latest.total).toBe(6);
     expect(latest.packages).toEqual(updated.packages);
+    expect(latest.packages[0]?.issues).toEqual(references);
     expect(yield* pm.saveWorkPlan(request)).toEqual(first);
     expect(yield* pm.getWorkPlan({ ...lookup, revision: 1 })).toEqual(first);
     yield* pm.setThreadRole({ threadId: otherPmThreadId, role: "pm" });

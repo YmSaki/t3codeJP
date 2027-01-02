@@ -637,6 +637,11 @@ HTTPS issue or pull request URLs from supported public hosts, separated by
 commas. A number like `#7` stays plain text because the plan can cover more
 than one repository.
 
+For links longer than 128 characters, update the machine hosting the plan and
+the clients that open it first. Older versions cannot save or read plans that
+contain those links. Each work package accepts up to 64 references, with a
+limit of 4,096 characters per reference and 8,192 characters in total.
+
 ### Compare a work package with its estimate
 
 Connect directly to the machine that owns the plan and the runs. On web or
