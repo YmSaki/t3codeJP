@@ -3547,7 +3547,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         failureClass !== undefined &&
         failureClass !== "validation_error" &&
         failedRun?.providerInstanceId === queuedRun.providerInstanceId;
-      if (worktreeMissing || instanceDisabled || providerFailed) {
+      const profileMismatch =
+        projection.thread.agentProfile !== undefined &&
+        !modelSelectionsEqual(projection.thread.agentProfile.modelSelection, modelSelection);
+      if (worktreeMissing || instanceDisabled || providerFailed || profileMismatch) {
         // Holding the next fresh occurrence blocks every later tick of the same task.
         const failedTaskId =
           failedRun !== null &&
@@ -3555,7 +3558,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             ? scheduledRunTaskId(failedRun, projection.turnItems)
             : undefined;
         const unheld =
-          worktreeMissing || instanceDisabled
+          worktreeMissing || instanceDisabled || profileMismatch
             ? []
             : queuedRunsInDeliveryOrder(projection).filter((run) => {
                 const message = projection.messages.find(
@@ -6465,6 +6468,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
 
     let workspaceChanged = false;
     if (command.type === "thread.workspace.move") {
+      if (thread.agentProfile && command.projectId !== thread.projectId)
+        return yield* new OrchestratorDispatchError({
+          commandId: command.commandId,
+          commandType: command.type,
+          cause: "A thread with a confirmed agent profile cannot move to another project.",
+        });
       yield* refuseMovedThread(command, thread.handoff);
       const reject = (cause: string) =>
         new OrchestratorDispatchError({
@@ -6550,6 +6559,15 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       : null;
     let providerSwitchPlan = null;
     if (command.type === "thread.model-selection.set" || command.type === "provider.switch") {
+      if (
+        thread.agentProfile &&
+        !modelSelectionsEqual(thread.agentProfile.modelSelection, command.modelSelection)
+      )
+        return yield* new OrchestratorDispatchError({
+          commandId: command.commandId,
+          commandType: command.type,
+          cause: "Start a new thread to use a different model with this agent profile.",
+        });
       yield* providerAdapters.get(command.modelSelection.instanceId).pipe(
         Effect.mapError(
           (cause) =>
@@ -8072,6 +8090,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       );
     const thread = projection.thread;
     if (thread.deletedAt !== null) return yield* reject("is deleted.");
+    if (thread.agentProfile && thread.projectId !== command.projectId)
+      return yield* reject("has a confirmed agent profile and cannot change projects.");
     if (thread.lineage.sideChat) return yield* reject("is a side chat and cannot change projects.");
     if (threadHasUnfinishedWork(projection)) {
       return yield* reject("still has work in progress. Finish or stop it first.");
@@ -10022,6 +10042,15 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       projection = applyToProjection(projection, event);
     }
     let modelSelection = command.modelSelection ?? projection.thread.modelSelection;
+    if (
+      projection.thread.agentProfile &&
+      !modelSelectionsEqual(projection.thread.agentProfile.modelSelection, modelSelection)
+    )
+      return yield* new OrchestratorDispatchError({
+        commandId: command.commandId,
+        commandType: command.type,
+        cause: "This model does not match the thread's confirmed agent profile.",
+      });
     // Native goal commands must not steer an existing turn.
     const parsedGoalCommand = parseGoalCommand(command);
     const goalCommand =
@@ -16218,6 +16247,15 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       ? withQueuedContextLinks(command, queuedMessage)
       : command.text;
     const modelSelection = command.modelSelection ?? queuedRunModelSelection(projection, queuedRun);
+    if (
+      projection.thread.agentProfile &&
+      !modelSelectionsEqual(projection.thread.agentProfile.modelSelection, modelSelection)
+    )
+      return yield* new OrchestratorDispatchError({
+        commandId: command.commandId,
+        commandType: command.type,
+        cause: "This model does not match the thread's confirmed agent profile.",
+      });
     yield* ensureGoalCommandSupported(
       command,
       { text: command.text, attachments: command.attachments ?? queuedMessage.attachments },

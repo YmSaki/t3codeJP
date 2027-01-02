@@ -1,3 +1,5 @@
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Bind a preview to the file as read.
+import * as NodeCrypto from "node:crypto";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -48,6 +50,7 @@ export interface AgentProfileDirectories {
 export class AgentProfileService extends Context.Service<
   AgentProfileService,
   {
+    readonly signPreview: (value: string) => string;
     /** `projectRoot` is the project's checkout, never a thread's worktree. */
     readonly list: (input: {
       readonly projectRoot: string | null;
@@ -58,7 +61,10 @@ export class AgentProfileService extends Context.Service<
     readonly resolve: (input: {
       readonly projectRoot: string | null;
       readonly reference: AgentProfileReference;
-    }) => Effect.Effect<AgentProfileDefinition, AgentProfileReadError | AgentProfileReferenceError>;
+    }) => Effect.Effect<
+      AgentProfileDefinition & { readonly revision: string },
+      AgentProfileReadError | AgentProfileReferenceError
+    >;
   }
 >()("t3/agentProfile/AgentProfileService") {}
 
@@ -100,30 +106,54 @@ const make = Effect.gen(function* () {
     );
   });
 
+  const catalog = Effect.fn("AgentProfileService.catalog")(function* (projectRoot: string | null) {
+    const directories = directoriesFor(projectRoot);
+    const files = [
+      ...(yield* readScope("user", directories.user)),
+      ...(directories.project === null ? [] : yield* readScope("project", directories.project)),
+    ];
+    return { files, directories, ...buildAgentProfileCatalog(files) };
+  });
+
   const list: AgentProfileService["Service"]["list"] = Effect.fn("AgentProfileService.list")(
     function* ({ projectRoot }) {
-      const directories = directoriesFor(projectRoot);
-      const files = [
-        ...(yield* readScope("user", directories.user)),
-        ...(directories.project === null ? [] : yield* readScope("project", directories.project)),
-      ];
-      return { directories, ...buildAgentProfileCatalog(files) };
+      const { directories, profiles, problems } = yield* catalog(projectRoot);
+      return { directories, profiles, problems };
     },
   );
 
   const resolve: AgentProfileService["Service"]["resolve"] = Effect.fn(
     "AgentProfileService.resolve",
   )(function* ({ projectRoot, reference }) {
-    const resolved = resolveAgentProfileReference(yield* list({ projectRoot }), reference);
+    const source = yield* catalog(projectRoot);
+    const resolved = resolveAgentProfileReference(source, reference);
     if (Result.isFailure(resolved))
       return yield* new AgentProfileReferenceError({
         reason: resolved.failure.reason,
         problem: resolved.failure.message,
       });
-    return resolved.success;
+    const { scope, fileName } = resolved.success;
+    const file = source.files.find((entry) => entry.scope === scope && entry.fileName === fileName);
+    if (!file?.content)
+      return yield* new AgentProfileReferenceError({
+        reason: "invalid",
+        problem: "The profile could not be read.",
+      });
+    const revision = NodeCrypto.createHash("sha256")
+      .update(source.directories[scope] ?? "")
+      .update("\0")
+      .update(file.content)
+      .digest("hex");
+    return { ...resolved.success, revision };
   });
 
-  return AgentProfileService.of({ list, resolve });
+  // A restart invalidates outstanding previews. Accepted launches use their persisted receipt.
+  const key = NodeCrypto.randomBytes(32);
+  return AgentProfileService.of({
+    list,
+    resolve,
+    signPreview: (value) => NodeCrypto.createHmac("sha256", key).update(value).digest("hex"),
+  });
 });
 
 export const layer = Layer.effect(AgentProfileService, make);

@@ -40,6 +40,7 @@ import {
   requiredScopeForDeviceList,
 } from "./RpcAuthorization.ts";
 import * as RpcAuthorization from "./RpcAuthorization.ts";
+import { clientRpcRequiredScopes } from "@t3tools/contracts/clientRpcPermissions";
 
 describe("RPC authorization scopes", () => {
   it("declares exactly one scope for every RPC in the server group", () => {
@@ -162,6 +163,20 @@ describe("RPC authorization scopes", () => {
     ]) {
       expect(requiredScopeForRpcMethod(method)).toBe(AuthOrchestrationOperateScope);
     }
+  });
+
+  it("keeps profile contents and confirmed launches out of broad agent sessions", () => {
+    for (const method of [
+      ORCHESTRATION_V2_WS_METHODS.listAgentProfiles,
+      ORCHESTRATION_V2_WS_METHODS.previewAgentProfile,
+      ORCHESTRATION_V2_WS_METHODS.launchProfileThread,
+    ]) {
+      expect(clientRpcRequiredScopes(method, undefined)).toEqual([
+        AuthOrchestrationOperateScope,
+        AuthFilesystemReadScope,
+      ]);
+    }
+    expect(mcpClientScopes("full-access")).not.toContain(AuthFilesystemReadScope);
   });
 });
 

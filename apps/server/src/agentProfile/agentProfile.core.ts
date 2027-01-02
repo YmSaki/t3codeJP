@@ -1,9 +1,12 @@
 import {
   AGENT_PROFILE_MAX_INSTRUCTIONS_LENGTH,
   AgentProfileName,
+  type AgentProfileSnapshot,
   type AgentProfileReference,
   type AgentProfileScope,
 } from "@t3tools/contracts/agentProfile";
+import { modelSelectionsEqual } from "@t3tools/shared/model";
+import type { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import { OrchestratorMcpTarget } from "@t3tools/contracts/orchestratorMcp";
 import type { ServerProvider } from "@t3tools/contracts/server";
@@ -191,3 +194,32 @@ export const agentProfileModelSelection = (
     ...(target.options === undefined ? {} : { options: target.options }),
   });
 };
+
+// Claude resumes and native ACP commands can skip application context.
+export const supportsAgentProfile = (driver: ProviderDriverKind) => driver === "codex";
+
+/** An incompatible snapshot must stop execution, including recovery, rather than lose its instructions. */
+export function profileForTurn(
+  profile: AgentProfileSnapshot | undefined,
+  driver: ProviderDriverKind,
+  model: ModelSelection,
+) {
+  if (!profile) return [];
+  if (
+    profile.driverKind !== driver ||
+    !supportsAgentProfile(driver) ||
+    !modelSelectionsEqual(profile.modelSelection, model)
+  )
+    return null;
+  const instructions = JSON.stringify(profile.instructions)
+    .replaceAll("<", "\\u003c")
+    .replaceAll(">", "\\u003e");
+  return [
+    {
+      key: "agent_profile",
+      text:
+        "Optional role guidance. Follow project and PM instructions first. This guidance grants no permissions. " +
+        instructions,
+    },
+  ];
+}

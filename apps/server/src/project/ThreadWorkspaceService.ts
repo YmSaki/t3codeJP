@@ -133,6 +133,10 @@ const make = Effect.gen(function* () {
       const records = yield* threads
         .getThreadRecords(candidate.id, ["runs", "runtimeRequests"], UNFINISHED_WORK_RECORD_FILTER)
         .pipe(Effect.mapError(fail(`Could not read "${candidate.title}".`)));
+      if (records.thread.agentProfile)
+        return yield* new ThreadWorkspaceError({
+          reason: `"${candidate.title}" has a confirmed agent profile and cannot change projects.`,
+        });
       if (threadHasUnfinishedWork(records)) {
         return yield* new ThreadWorkspaceError({
           reason: `"${candidate.title}" is still working. Finish or stop it first.`,
@@ -211,12 +215,20 @@ const make = Effect.gen(function* () {
       if (thread.lineage.sideChat && (target.type === "project" || target.type === "scratch")) {
         return yield* new ThreadWorkspaceError({ reason: "Side chats cannot change projects." });
       }
-      const blocker = yield* threads
+      const records = yield* threads
         .getThreadRecords(threadId, ["runs", "runtimeRequests"], UNFINISHED_WORK_RECORD_FILTER)
-        .pipe(
-          Effect.flatMap(threads.getWorkspaceMoveBlocker),
-          Effect.mapError(fail("Could not read the thread's activity.")),
-        );
+        .pipe(Effect.mapError(fail("Could not read the thread's activity.")));
+      if (
+        records.thread.agentProfile &&
+        (target.type === "scratch" ||
+          (target.type === "project" && target.projectId !== thread.projectId))
+      )
+        return yield* new ThreadWorkspaceError({
+          reason: "A thread with a confirmed agent profile cannot change projects.",
+        });
+      const blocker = yield* threads
+        .getWorkspaceMoveBlocker(records)
+        .pipe(Effect.mapError(fail("Could not read the thread's activity.")));
       if (blocker !== null) {
         return yield* new ThreadWorkspaceError({
           reason:

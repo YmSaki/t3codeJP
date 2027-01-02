@@ -5846,7 +5846,7 @@ it.layer(layerScratchPromotionTest)("turning a No project thread into a project"
         workspaceRoot: SCRATCH_ROOT,
       });
     }
-    const createThread = (suffix: string, worktreePath: string) =>
+    const createThread = (suffix: string, worktreePath: string, withProfile = false) =>
       orchestrator
         .dispatch({
           type: "thread.create",
@@ -5856,6 +5856,18 @@ it.layer(layerScratchPromotionTest)("turning a No project thread into a project"
           threadId: ThreadId.make(`promotion-${name}-${suffix}`),
           projectId: SCRATCH_PROJECT_ID,
           title: `${name} ${suffix}`,
+          ...(withProfile
+            ? {
+                agentProfile: {
+                  scope: "user" as const,
+                  version: 1 as const,
+                  name: "review",
+                  driverKind: driver,
+                  instructions: "Review.",
+                  modelSelection,
+                },
+              }
+            : {}),
           modelSelection,
           runtimeMode: "full-access",
           interactionMode: "default",
@@ -5869,6 +5881,31 @@ it.layer(layerScratchPromotionTest)("turning a No project thread into a project"
     Orchestrator.OrchestratorV2.pipe(
       Effect.flatMap((orchestrator) => orchestrator.getThreadShell(threadId)),
     );
+
+  it.effect(
+    "blocks promotion of a folder with a confirmed agent profile before moving any thread",
+    () =>
+      Effect.gen(function* () {
+        const promotion = yield* ThreadWorkspaceService.ThreadWorkspaceService;
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const { folder, createThread } = yield* setup("profile");
+        const threadId = yield* createThread("main", folder);
+        const siblingId = yield* createThread("profile", folder, true);
+        const result = yield* Effect.flip(promotion.promote({ threadId }));
+        assert.match(result.reason, /agent profile/);
+        for (const id of [threadId, siblingId])
+          assert.equal((yield* shellOf(id))?.projectId, SCRATCH_PROJECT_ID);
+        const direct = yield* Effect.flip(
+          orchestrator.dispatch({
+            type: "thread.project.adopt-folder",
+            commandId: CommandId.make("adopt-profile"),
+            threadId: siblingId,
+            projectId: ProjectId.make("other"),
+          }),
+        );
+        assert.match(String(direct.cause), /agent profile/);
+      }),
+  );
 
   it.effect("moves every thread in the folder and its bound tasks into one project", () =>
     Effect.gen(function* () {

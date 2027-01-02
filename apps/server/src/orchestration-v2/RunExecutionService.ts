@@ -58,6 +58,7 @@ import { shouldPrepareBackgroundCompaction } from "./BackgroundCompaction.ts";
 import * as DelegateLaunches from "./DelegateLaunches.ts";
 import * as EventSink from "./EventSink.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
+import { profileForTurn } from "../agentProfile/agentProfile.core.ts";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import { PROVIDER_STOP_REASON_SIGNAL } from "@t3tools/provider-core/server/subagentProjection";
 import * as ProviderEventIngestor from "./ProviderEventIngestor.ts";
@@ -2986,6 +2987,11 @@ export const layer: Layer.Layer<
             Effect.gen(function* () {
               yield* touchMcpCredential;
               // A failed read fails the start below, so the turn never runs without required context.
+              const profile = profileForTurn(
+                input.appThread.agentProfile,
+                input.session.driver,
+                input.modelSelection,
+              );
               const roleContext = yield* Effect.exit(
                 pmTurnContext.forTurn({
                   threadId: input.run.threadId,
@@ -2995,6 +3001,7 @@ export const layer: Layer.Layer<
               );
               const appContext = [
                 ...(Exit.isSuccess(roleContext) ? roleContext.value : []),
+                ...(profile ?? []),
                 ...(yield* McpAppModelContext.forProvider(mcpAppModelContext, input.run.threadId)),
               ];
               // Ingestion can settle the run during the context read. A failed
@@ -3008,14 +3015,27 @@ export const layer: Layer.Layer<
               yield* Ref.update(latestProviderThread, (latest) =>
                 latest === input.providerThread ? providerThread : latest,
               );
-              return { providerEventFiber, appContext, roleContext, providerThread, shouldStart };
+              return {
+                providerEventFiber,
+                appContext,
+                profile,
+                roleContext,
+                providerThread,
+                shouldStart,
+              };
             }),
           (fiber, exit) =>
             Exit.isFailure(exit) || exit.value === null ? Fiber.interrupt(fiber) : Effect.void,
         );
         if (prepared === null) return;
-        const { providerEventFiber, appContext, roleContext, providerThread, shouldStart } =
-          prepared;
+        const {
+          providerEventFiber,
+          appContext,
+          profile,
+          roleContext,
+          providerThread,
+          shouldStart,
+        } = prepared;
         const turnInput = {
           appThread: input.appThread,
           threadId: input.run.threadId,
@@ -3052,51 +3072,65 @@ export const layer: Layer.Layer<
           | PmTurnContext.PmTurnContextUnsupportedProviderError
         > = Exit.isFailure(roleContext)
           ? Effect.failCause(roleContext.cause)
-          : input.resume === true
-            ? (input.session.resumeTurn?.({ ...resumeInput, messageId: input.message.messageId }) ??
-              Effect.fail(
+          : profile === null || (profile.length > 0 && compact)
+            ? Effect.fail(
                 new ProviderAdapter.ProviderAdapterTurnStartError({
                   driver: input.session.driver,
                   threadId: input.run.threadId,
                   providerThreadId: input.providerThread.id,
                   runId: input.run.id,
-                  cause: new ProviderAdapter.ProviderResumeUnsupportedError({
-                    driver: input.session.driver,
-                    providerThreadId: input.providerThread.id,
-                  }),
+                  cause:
+                    "The active provider or model cannot apply this thread's confirmed agent profile.",
                 }),
-              ))
-            : compact
-              ? (input.session.compactThread?.(turnInput) ??
+              )
+            : input.resume === true
+              ? (input.session.resumeTurn?.({
+                  ...resumeInput,
+                  messageId: input.message.messageId,
+                }) ??
                 Effect.fail(
                   new ProviderAdapter.ProviderAdapterTurnStartError({
                     driver: input.session.driver,
                     threadId: input.run.threadId,
                     providerThreadId: input.providerThread.id,
                     runId: input.run.id,
-                    cause: new ProviderAdapter.ProviderCompactionUnsupportedError({
+                    cause: new ProviderAdapter.ProviderResumeUnsupportedError({
                       driver: input.session.driver,
                       providerThreadId: input.providerThread.id,
                     }),
                   }),
                 ))
-              : input.session
-                  .startTurn(turnInput)
-                  .pipe(
-                    Effect.catch((error) =>
-                      input.recoverLostNativeSession === undefined
-                        ? Effect.fail(error)
-                        : input
-                            .recoverLostNativeSession(turnInput, error)
-                            .pipe(
-                              Effect.flatMap((recovered) =>
-                                recovered === undefined
-                                  ? Effect.fail(error)
-                                  : Ref.set(latestProviderThread, recovered),
+              : compact
+                ? (input.session.compactThread?.(turnInput) ??
+                  Effect.fail(
+                    new ProviderAdapter.ProviderAdapterTurnStartError({
+                      driver: input.session.driver,
+                      threadId: input.run.threadId,
+                      providerThreadId: input.providerThread.id,
+                      runId: input.run.id,
+                      cause: new ProviderAdapter.ProviderCompactionUnsupportedError({
+                        driver: input.session.driver,
+                        providerThreadId: input.providerThread.id,
+                      }),
+                    }),
+                  ))
+                : input.session
+                    .startTurn(turnInput)
+                    .pipe(
+                      Effect.catch((error) =>
+                        input.recoverLostNativeSession === undefined
+                          ? Effect.fail(error)
+                          : input
+                              .recoverLostNativeSession(turnInput, error)
+                              .pipe(
+                                Effect.flatMap((recovered) =>
+                                  recovered === undefined
+                                    ? Effect.fail(error)
+                                    : Ref.set(latestProviderThread, recovered),
+                                ),
                               ),
-                            ),
-                    ),
-                  );
+                      ),
+                    );
         yield* Effect.andThen(shouldStart, startTurn).pipe(
           // An interrupted send may have arrived, so only an error counts as a refusal.
           Effect.onExit((exit) =>

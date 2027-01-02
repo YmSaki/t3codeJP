@@ -241,6 +241,46 @@ const preparationSettled = (threadId: ThreadId) =>
     return yield* threads.getThreadProjection(threadId);
   });
 
+it.live(
+  "replays the first message in a confirmed agent profile thread without a second profile",
+  () =>
+    withGitRepo("launch-profile-replay-", ({ repo }) => {
+      const fixture = makeLaunchFixture({ workspaceRoot: repo });
+      return Effect.gen(function* () {
+        const launches = yield* ThreadLaunch.ThreadLaunchService;
+        const threads = yield* ThreadManagement.ThreadManagementService;
+        const { threadId } = yield* launches.launch({
+          ...launchInput({ command: "profile-create" }),
+          agentProfile: {
+            scope: "user",
+            version: 1,
+            driverKind: codexAdapter.driver,
+            name: "review",
+            instructions: "Review.",
+            modelSelection,
+            launchFingerprint: "accepted",
+          },
+        });
+        const request = {
+          ...launchInput({ command: "profile-first", message: "Check this" }),
+          threadId,
+          reuseExistingThread: true,
+        };
+        yield* Effect.flip(
+          launches.launch({ ...request, commandId: CommandId.make("profile-create") }),
+        );
+        assert.equal((yield* threads.getThreadProjection(threadId)).messages.length, 0);
+        yield* launches.launch(request);
+        const retried = yield* launches.launch(request);
+        assert.equal(retried.threadId, threadId);
+        const remaining = yield* threads.getThreadProjection(threadId);
+        assert.equal(remaining.thread.agentProfile?.launchFingerprint, "accepted");
+        assert.equal(remaining.messages.length, 1);
+        assert.equal(remaining.runs.length, 1);
+      }).pipe(Effect.provide(fixture.layer));
+    }),
+);
+
 it.live("bounds concurrent first launches to one thread per command and replays idempotently", () =>
   withGitRepo("launch-concurrent-", ({ repo }) =>
     Effect.gen(function* () {
@@ -264,6 +304,15 @@ it.live("bounds concurrent first launches to one thread per command and replays 
           url: "https://github.com/acme/app/pull/42",
         };
         const request = {
+          agentProfile: {
+            launchFingerprint: "original",
+            name: "reviewer",
+            scope: "project" as const,
+            version: 1 as const,
+            driverKind: codexAdapter.driver,
+            modelSelection,
+            instructions: "Review only.",
+          },
           reviewPullRequest,
           ...launchInput({
             command: "command:launch:concurrent",
@@ -291,6 +340,34 @@ it.live("bounds concurrent first launches to one thread per command and replays 
 
         const replayed = yield* launches.launch(request);
         assert.equal(replayed.threadId, threadId);
+        yield* Effect.flip(
+          launches.launch({
+            ...request,
+            agentProfile: { ...request.agentProfile, instructions: "Modified." },
+          }),
+        );
+        yield* Effect.flip(
+          launches.launch({
+            ...request,
+            agentProfile: { ...request.agentProfile, launchFingerprint: "changed" },
+          }),
+        );
+        const moving = yield* Effect.flip(
+          threads.dispatch({
+            type: "thread.workspace.move",
+            expectedProjectId: projectId,
+            expectedWorktreePath: null,
+            commandId: CommandId.make("move-profile"),
+            threadId,
+            projectId: ProjectId.make("new-project"),
+            worktreePath: null,
+          }),
+        );
+        assert.match(String(moving.cause), /confirmed agent profile/);
+        yield* Effect.flip(launches.launch({ ...request, reuseExistingThread: true, threadId }));
+        yield* Effect.flip(
+          launches.launch({ ...request, modelSelection: { ...modelSelection, model: "other" } }),
+        );
 
         const listed = yield* threads.listProjectThreads({
           projectId,
@@ -298,6 +375,7 @@ it.live("bounds concurrent first launches to one thread per command and replays 
         });
         assert.equal(listed.length, 1);
         const projection = yield* threads.getThreadProjection(threadId);
+        assert.deepEqual(projection.thread.agentProfile, request.agentProfile);
         assert.deepEqual(projection.thread.pullRequests, [
           {
             ...reviewPullRequest,
@@ -315,6 +393,34 @@ it.live("bounds concurrent first launches to one thread per command and replays 
         yield* Deferred.succeed(allowSetup, undefined);
         const settled = yield* preparationSettled(threadId);
         assert.equal(settled.runs[0]?.status, "starting");
+        const queued = yield* threads.sendToThread({
+          projectId,
+          threadId,
+          commandId: CommandId.make("queue-profile"),
+          messageId: MessageId.make("queue-profile"),
+          text: "Review again.",
+          attachments: [],
+          mode: "queue",
+          createdBy: "user",
+          creationSource: "web",
+        });
+        const edit = yield* Effect.flip(
+          threads.dispatch({
+            type: "queued-run.edit",
+            commandId: CommandId.make("edit-profile"),
+            threadId,
+            runId: queued.run.id,
+            text: "Use another model.",
+            modelSelection: { ...modelSelection, model: "other" },
+          }),
+        );
+        assert.match(String(edit.cause), /confirmed agent profile/);
+        const remaining = yield* threads.getThreadProjection(threadId);
+        assert.deepEqual(remaining.thread.modelSelection, modelSelection);
+        assert.deepEqual(
+          remaining.runs.find((run) => run.id === queued.run.id)?.modelSelection,
+          modelSelection,
+        );
       }).pipe(Effect.provide(fixture.layer));
     }),
   ),
@@ -580,7 +686,8 @@ it.live(
             });
             const fullSettled = yield* preparationSettled(full.threadId);
             assert.equal(fullSettled.runs[0]?.status, "starting");
-            assert.equal(yield* readRan, "create\n");
+            // cmd.exe's echo keeps spaces before redirection and emits CRLF.
+            assert.equal((yield* readRan).trim(), "create");
             assert.equal(fixture.setupCalls.length, 1);
           }).pipe(Effect.provide(fixture.layer));
         }).pipe(Effect.provide(layerTaskFolders));

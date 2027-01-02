@@ -1,6 +1,7 @@
 import * as Schema from "effect/Schema";
 
-import { TrimmedNonEmptyString } from "./baseSchemas.ts";
+import { ProviderDriverKind } from "./providerInstance.ts";
+import { EnvironmentId, ProjectId, TrimmedNonEmptyString } from "./baseSchemas.ts";
 import { ModelSelection } from "./modelSelection.ts";
 
 /** Every thread event carries the thread, so a snapshot's instructions stay bounded. */
@@ -25,7 +26,7 @@ export const AgentProfileReference = Schema.Struct({
 export type AgentProfileReference = typeof AgentProfileReference.Type;
 
 /** What a thread launched from a profile keeps; later edits to the file never change it. */
-export const AgentProfileSnapshot = Schema.Struct({
+const profileFields = {
   name: AgentProfileName,
   scope: AgentProfileScope,
   version: Schema.Literal(1),
@@ -35,5 +36,31 @@ export const AgentProfileSnapshot = Schema.Struct({
   ),
   /** The selection the thread started with, after any explicit launch override. */
   modelSelection: ModelSelection,
+};
+export const AgentProfileSnapshot = Schema.Struct({
+  ...profileFields,
+  driverKind: Schema.optional(ProviderDriverKind),
+  launchFingerprint: Schema.optional(TrimmedNonEmptyString),
 });
 export type AgentProfileSnapshot = typeof AgentProfileSnapshot.Type;
+
+export const ScopedAgentProfile = Schema.Struct({
+  name: AgentProfileName,
+  scope: AgentProfileScope,
+});
+export type ScopedAgentProfile = typeof ScopedAgentProfile.Type;
+
+export const AgentProfilePreview = Schema.Struct({
+  environmentId: EnvironmentId,
+  projectId: ProjectId,
+  revision: TrimmedNonEmptyString,
+  profile: Schema.Struct({ ...profileFields, driverKind: ProviderDriverKind }),
+});
+export type AgentProfilePreview = typeof AgentProfilePreview.Type;
+
+export class AgentProfileError extends Schema.TaggedError<AgentProfileError>()(
+  "AgentProfileError",
+  {
+    message: Schema.String,
+  },
+) {}
