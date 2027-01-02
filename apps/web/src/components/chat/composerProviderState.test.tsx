@@ -167,6 +167,8 @@ describe("getComposerReasoningStep", () => {
       ]),
       selectDescriptor("reasoningEffort", LEVELS),
     ]);
+    for (const direction of [1, -1] as const)
+      expect(step({ models, profilePinned: true, direction })).toBeNull();
     for (const [from, direction, to] of [
       ["low", -1, "persistent"],
       ["low", 1, "medium"],

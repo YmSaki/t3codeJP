@@ -598,6 +598,7 @@ export interface ChatComposerProps {
   providerCatalogKnown: boolean;
   activeProjectDefaultModelSelection: ModelSelection | null | undefined;
   activeThreadModelSelection: ModelSelection | null | undefined;
+  profileModelSelection?: ModelSelection | undefined;
   reportedModelSelection?: ModelSelection | null;
   activeProjectId: ProjectId | null;
   projectName?: string | undefined;
@@ -810,6 +811,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     providerCatalogKnown,
     activeProjectDefaultModelSelection,
     activeThreadModelSelection,
+    profileModelSelection,
     reportedModelSelection,
     activeProjectId,
     projectName,
@@ -1326,7 +1328,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     threadModelSelection: activeThreadModelSelection,
     projectModelSelection: activeProjectDefaultModelSelection,
     promptInjectionState: getComposerPromptInjectionState(prompt),
-    threadStarted: threadHasStarted(activeThread),
+    threadStarted: profileModelSelection !== undefined || threadHasStarted(activeThread),
     candidateInstanceIds: [
       activeThreadModelSelection?.instanceId,
       activeThread?.runtime?.providerInstanceId,
@@ -1426,11 +1428,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
 
   const selectedPromptEffort = composerProviderState.promptEffort;
   const selectedModelOptionsForDispatch = composerProviderState.modelOptionsForDispatch;
-  const selectedModelSelection: ModelSelection = createModelSelection(
-    selectedInstanceId,
-    selectedModel,
-    selectedModelOptionsForDispatch,
-  );
+  const selectedModelSelection: ModelSelection =
+    profileModelSelection ??
+    createModelSelection(selectedInstanceId, selectedModel, selectedModelOptionsForDispatch);
   const selectedModelForPicker = selectedModel;
   const modelOptionsByInstance = new Map<ProviderInstanceId, ReadonlyArray<AppModelOption>>();
   for (const entry of providerInstanceEntries) {
@@ -2754,6 +2754,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     }
     if (item.type === "slash-command") {
       if (item.command === "model") {
+        if (profileModelSelection) return;
         const applied = applyPromptReplacement(trigger.rangeStart, trigger.rangeEnd, "", {
           expectedText: snapshot.value.slice(trigger.rangeStart, trigger.rangeEnd),
           focusEditorAfterReplace: false,
@@ -3588,6 +3589,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         multipleModelsEnabled={routeKind === "draft" && supportsMultipleModels}
         multipleModelSelections={multipleModelSelections}
         onMultipleModelSelectionsChange={handleMultipleModelSelectionsChangeStable}
+        profilePinned={profileModelSelection !== undefined}
         selectedModelSelection={selectedModelSelection}
         onProviderModelSelect={onProviderModelSelect}
         activeThreadModelSelection={activeThreadModelSelection}
@@ -4684,6 +4686,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   }, []);
 
   const openModelPicker = () => {
+    if (profileModelSelection) return;
     if (composerControlsHidden) {
       if (composerBlurFrameRef.current !== null) {
         window.cancelAnimationFrame(composerBlurFrameRef.current);
@@ -4802,6 +4805,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         }
         const change = getComposerReasoningStep(
           {
+            profilePinned: profileModelSelection !== undefined,
             provider: selectedProvider,
             instanceId: selectedInstanceId,
             model: selectedModel,

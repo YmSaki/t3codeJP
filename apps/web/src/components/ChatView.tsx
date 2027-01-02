@@ -379,6 +379,7 @@ import {
   useThreadCheckpointSummaries,
 } from "../state/entities";
 import { useEnvironmentShellHasSnapshot } from "../state/shell";
+import { AgentProfileDialog } from "./chat/AgentProfileDialog";
 import { ChatComposer, type ChatComposerHandle } from "./chat/ChatComposer";
 import {
   buildComposerPromptHistoryEntries,
@@ -4662,6 +4663,30 @@ export default function ChatView(props: ChatViewProps) {
                                 }
                               />
                             ) : null}
+                            {composerMounted &&
+                            isLocalDraftThread &&
+                            activeProject &&
+                            activeThread &&
+                            activeProject.environmentId === environmentId &&
+                            serverConfig?.environment.capabilities.agentProfileLaunch === true ? (
+                              <AgentProfileDialog
+                                key={JSON.stringify([
+                                  environmentId,
+                                  activeProject.id,
+                                  activeThread.id,
+                                  runtimeMode,
+                                ])}
+                                environmentId={environmentId}
+                                projectId={activeProject.id}
+                                draftKey={activeThread.id}
+                                projectRoot={activeProject.workspaceRoot}
+                                runtimeMode={runtimeMode}
+                                readModel={() =>
+                                  composerRef.current?.getSendContext().selectedModelSelection ??
+                                  activeThread.modelSelection
+                                }
+                              />
+                            ) : null}
                             {!composerMounted ? null : (
                               <ChatComposer
                                 onPromptEdit={prepareWorktreeOnEdit}
@@ -4762,6 +4787,9 @@ export default function ChatView(props: ChatViewProps) {
                                 providerCatalogKnown={serverConfig !== null}
                                 activeProjectDefaultModelSelection={
                                   activeProjectDefaultModelSelection
+                                }
+                                profileModelSelection={
+                                  serverProjection?.thread.agentProfile?.modelSelection
                                 }
                                 activeThreadModelSelection={composerThreadModelSelection}
                                 activeProjectId={activeProject?.id ?? null}

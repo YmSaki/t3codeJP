@@ -221,6 +221,130 @@ function hostClockAhead(aheadMs: number): Disposable {
   };
 }
 
+function installChatStyles() {
+  const style = document.createElement("style");
+  style.textContent = stylesheet;
+  document.head.append(style);
+  return { [Symbol.dispose]: () => style.remove() };
+}
+
+it("requires review before starting a profiled thread and retries the same launch without sending the draft", async () => {
+  using _style = installChatStyles();
+  await page.viewport(1400, 900);
+  const selection = {
+    instanceId: ProviderInstanceId.make("codex"),
+    model: "gpt-5.4",
+    options: [{ id: "effort", value: "high" }],
+  };
+  const target = {
+    ...threadWithHistory("profile-target", 0, selection),
+    agentProfile: {
+      name: "reviewer",
+      scope: "project" as const,
+      version: 1 as const,
+      driverKind: ProviderDriverKind.make("codex"),
+      instructions: "Review tests before style.",
+      modelSelection: selection,
+    },
+  };
+  using _environment = installFakeEnvironment([target], {
+    agentProfileLaunch: true,
+    acceptCommands: true,
+  });
+  const draftId = DraftId.make("profile-draft");
+  useComposerDraftStore
+    .getState()
+    .setProjectDraftThreadId(scopeProjectRef(ENVIRONMENT_ID, PROJECT_ID), draftId, {
+      threadId: ThreadId.make("profile-original"),
+      envMode: "local",
+    });
+  const reference = { name: "reviewer", scope: "project" };
+  const preview = {
+    environmentId: ENVIRONMENT_ID,
+    projectId: PROJECT_ID,
+    revision: "a1",
+    profile: target.agentProfile,
+  };
+  using _list = answerRpc(ORCHESTRATION_V2_WS_METHODS.listAgentProfiles, () =>
+    Effect.succeed([{ ...reference, scope: "user" }, reference]),
+  );
+  using _preview = answerRpc(ORCHESTRATION_V2_WS_METHODS.previewAgentProfile, () =>
+    Effect.succeed(preview),
+  );
+  const launches: unknown[] = [];
+  using _launch = answerRpc(ORCHESTRATION_V2_WS_METHODS.launchProfileThread, (input) => {
+    launches.push(input);
+    return launches.length === 1
+      ? Effect.fail(new LaunchRefused())
+      : Effect.succeed({ threadId: target.id });
+  });
+  await using app = await openApp(`/draft/${draftId}`);
+  const editor = page.getByTestId("composer-editor");
+  await expect.element(editor).toBeVisible();
+  await userEvent.click(editor);
+  await insertText("Keep this as a draft");
+  const choose = async () => {
+    await userEvent.click(page.getByRole("button", { name: "New thread from profile" }));
+    await userEvent.click(page.getByRole("button", { name: "reviewer · Project" }));
+    await expect.element(page.getByText(preview.profile.instructions)).toBeVisible();
+    await expect.element(page.getByText(/gpt-5\.4/).last()).toBeVisible();
+  };
+  await choose();
+  await userEvent.click(page.getByRole("button", { name: "Cancel", exact: true }));
+  await expect.element(editor).toHaveTextContent("Keep this as a draft");
+  expect(launches).toHaveLength(0);
+  await choose();
+  const confirm = page.getByRole("button", { name: "Confirm and create thread" });
+  await userEvent.click(confirm);
+  await expect.element(page.getByText(/Could not confirm the launch/)).toBeVisible();
+  await app.router.navigate({ to: `/${ENVIRONMENT_ID}/${target.id}` });
+  await expect.element(confirm).not.toBeInTheDocument();
+  await app.router.navigate({ to: `/draft/${draftId}` });
+  await userEvent.click(page.getByRole("button", { name: "New thread from profile" }));
+  await expect.element(page.getByText(/Could not confirm the launch/)).toBeVisible();
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+    providerModelPreferences: {
+      [selection.instanceId]: { hiddenModels: [selection.model], modelOrder: [] },
+    },
+  });
+  await userEvent.click(confirm);
+  await vi.waitFor(() =>
+    expect(app.router.state.location.pathname).toBe(`/${ENVIRONMENT_ID}/${target.id}`),
+  );
+  expect(launches).toHaveLength(2);
+  expect(launches[0]).toEqual(launches[1]);
+  expect(launches[0]).toMatchObject({
+    confirmedProfile: preview,
+    modelSelection: preview.profile.modelSelection,
+  });
+  expect(launches[0]).not.toHaveProperty("initialMessage");
+  await expect.element(editor).toBeVisible();
+  await userEvent.click(editor);
+  await vi.waitFor(() =>
+    expect(
+      editor
+        .element()
+        .closest('[data-slot="composer-shell"]')
+        ?.querySelector('button[data-composer-shortcut~="composer.mode"]:not(:disabled)'),
+    ).toBeTruthy(),
+  );
+  await insertText("First review");
+  await userEvent.keyboard("{Enter}");
+  await vi.waitFor(() =>
+    expect(dispatchedCommands()).toContainEqual(
+      expect.objectContaining({
+        type: "message.dispatch",
+        threadId: target.id,
+        modelSelection: selection,
+      }),
+    ),
+  );
+  await app.router.navigate({ to: `/draft/${draftId}` });
+  await expect.element(editor).toHaveTextContent("Keep this as a draft");
+});
+
 it("a first New worktree send reaches launch while Git status is pending", async () => {
   using _environment = installFakeEnvironment([]);
   using _refs = answerRpc(WS_METHODS.vcsListRefs, () =>
@@ -2127,10 +2251,7 @@ it.each(["ship it", ""])(
   },
 );
 it("keeps the active checklist by the composer while long output scrolls past it", async () => {
-  const style = document.createElement("style");
-  style.textContent = stylesheet;
-  document.head.append(style);
-  using _style = { [Symbol.dispose]: () => style.remove() };
+  using _style = installChatStyles();
 
   const thread = threadWithHistory("long-checklist", 1);
   const run = runningRun(thread.id, "long-checklist-run-0", 1, "long-checklist-user-0");

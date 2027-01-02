@@ -2,8 +2,26 @@
 
 An agent profile is a Markdown file with instructions for a role and an optional provider and
 model. You can ask an agent to write, list, and validate profiles. Checking a profile does not
-apply its instructions to a thread. Starting threads, [subagents](./subagents.md), or teams
-from profiles is not supported yet.
+apply its instructions to a thread.
+
+## Starting a thread
+
+1. Open a new thread draft in the project and select a Codex model. If the profile specifies
+   a model, the server checks that model instead.
+2. Choose **New thread from profile**. Pick the user or project copy by name.
+3. Check the environment, folder, provider, model, permissions and instructions. Project files
+   can come from other people. Only choose **Confirm and create thread** if you trust the contents.
+4. Send your first message in the new thread. Its creation sends no message and leaves the
+   original draft in place.
+
+The new thread keeps the confirmed instructions and model when you return. Edits to the file
+affect future threads only. Project and PM rules and permissions still apply. To change the model
+or use a different project, start a new thread. If the profile changes before you confirm, open
+it again and review the new version.
+
+This requires a server with profile launch support, permission to read files and operate threads,
+and a supported Codex instance. Other providers, [subagents](./subagents.md), teams and direct
+launches from MCP are not supported.
 
 ## Where profiles live
 
