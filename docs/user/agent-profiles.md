@@ -7,8 +7,7 @@ from profiles is not supported yet.
 
 ## Where profiles live
 
-Save the file on the machine running the T3 Code server. For a profile named `reviewer`, choose
-one of these locations:
+Choose where to save `reviewer.md` on the machine running the T3 Code server.
 
 - **User** — `agents/reviewer.md` in the T3 Code home directory (`~/.t3codejp` by default).
 - **Project** — `.t3codejp/agents/reviewer.md` in the registered project folder. A thread in a
@@ -46,9 +45,9 @@ Review the change for correctness first, then tests, then style.
 
 Keep `version: 1` between the two `---` lines. The body must contain instructions of up to
 16,000 characters. The description is optional. Pair `model` with `providerInstanceId` or
-`driverKind`. If you omit the instance ID, exactly one usable instance must match the driver.
-If you supply both identifiers, they must agree. Options require a model. Unknown
-front matter keys make the profile invalid.
+`driverKind`. If you specify a driver without an instance ID, exactly one usable instance
+must match that driver. If you supply both identifiers, they must agree. Options require a
+model. Unknown front matter keys make the profile invalid.
 
 ## Checking a profile
 
