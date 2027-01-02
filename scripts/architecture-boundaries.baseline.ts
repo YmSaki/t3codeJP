@@ -81,8 +81,8 @@ export const UPSTREAM_REFERENCE_BASELINE: ReadonlyArray<{
   },
   {
     file: "packages/contracts/src/t3ProjectFile.ts",
-    refs: { "t3.codes": 2 },
-    reason: BRAND,
+    refs: { "t3.codes": 1 },
+    reason: "Keep the published t3.json schema identifier for editor compatibility.",
     tracking: ["#137"],
   },
   {
