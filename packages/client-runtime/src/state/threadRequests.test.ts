@@ -317,6 +317,13 @@ describe("pending v2 questions", () => {
       turnItems: [{ ...item, requestId: id }, item],
     });
     expect(pending.userInputs.map((q) => q.requestId)).toEqual([requestId, id]);
+    expect(pending.userInputs[1]?.awaitingDelegator).toBe(true);
+    const escalated = derivePendingThreadRequests({
+      runtimeRequests: [{ ...request, escalation: null }],
+      turnItems: [{ ...item, requestId: id }],
+    });
+    expect(escalated.userInputs[0]?.awaitingDelegator).toBeUndefined();
+    expect(escalated.userInputs[0]?.requestId).toBe(id);
   });
   it("keeps message responses available after the originating runtime exits", () => {
     expect(projection.providerSessions).toEqual([]);

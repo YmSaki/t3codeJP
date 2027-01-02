@@ -577,7 +577,7 @@ it.layer(layerTest)("delegated task blocking questions", (it) => {
           payload: { ...run, status: "completed" },
         });
         const question = yield* projections.getRuntimeRequest(seeded.childThreadId, id);
-        assert.equal(question?.escalation, run === wake ? null : undefined);
+        assert.strictEqual(question?.escalation, run === wake ? null : undefined);
         assert.equal(question?.status, "pending");
       }
       yield* answerFrom(seeded, id, "after-fallback", "user");
@@ -648,7 +648,7 @@ it.layer(layerTest)("delegated task blocking questions", (it) => {
       yield* reactToRequest(seeded, id);
       yield* reactToRequest(seeded, id);
       const question = yield* projections.getRuntimeRequest(seeded.childThreadId, id);
-      assert.equal(question?.escalation, null);
+      assert.isNull(question?.escalation);
       assert.equal(question?.status, "pending");
       assert.lengthOf(
         (yield* projections.getThreadRecords(seeded.parentThreadId, ["runs"])).runs,
@@ -970,6 +970,36 @@ it.layer(layerTest)("delegated task blocking questions", (it) => {
           ["completed", "result_available", failing === "cancel"],
         );
       }),
+  );
+
+  it.effect("keeps an older user question visible while the delegator checks a new one", () =>
+    Effect.gen(function* () {
+      const seeded = yield* seedDelegatedTask("mixed-questions");
+      const id = yield* ask(seeded, "mixed-questions");
+      const projection = yield* ProjectionStore.ProjectionStoreV2;
+      const held = (yield* projection.getRuntimeRequest(seeded.childThreadId, id))!;
+      const { blocking: _, ...ordinary } = held;
+      const requestId = RuntimeRequestId.make("mixed-ordinary");
+      yield* (yield* EventSink.EventSinkV2).write({
+        events: [
+          {
+            id: EventId.make("mixed-ordinary"),
+            type: "runtime-request.updated",
+            threadId: seeded.childThreadId,
+            runId: seeded.childRun.id,
+            occurredAt: held.createdAt,
+            payload: {
+              ...ordinary,
+              id: requestId,
+              nodeId: seeded.childRun.rootNodeId!,
+              createdAt: DateTime.subtract(held.createdAt, { seconds: 1 }),
+            },
+          },
+        ],
+      });
+      const shell = yield* projection.getThreadShell(seeded.childThreadId);
+      assert.equal(shell?.pendingRuntimeRequest?.id, requestId);
+    }),
   );
 
   it.effect("refuses a second open question so one answer resumes the child once", () =>
