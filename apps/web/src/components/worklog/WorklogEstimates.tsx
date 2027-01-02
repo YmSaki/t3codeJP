@@ -82,24 +82,21 @@ function Comparisons({
     const { pmThreadId, planId, wpId, revision } = wp;
     setSaving(true);
     setFailed(false);
-    try {
-      const result = await save({
+    const result = await save({
+      environmentId,
+      input: {
         environmentId,
-        input: {
-          environmentId,
-          runId,
-          expectedVersion,
-          target: { pmThreadId, planId, wpId, revision },
-          unlink,
-        },
-      });
-      if (result._tag === "Success") setEditing(null);
-      else {
-        setFailed(true);
-        query.refresh();
-      }
-    } finally {
-      setSaving(false);
+        runId,
+        expectedVersion,
+        target: { pmThreadId, planId, wpId, revision },
+        unlink,
+      },
+    });
+    setSaving(false);
+    if (result._tag === "Success") setEditing(null);
+    else {
+      setFailed(true);
+      query.refresh();
     }
   }
   return (
