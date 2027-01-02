@@ -97,15 +97,25 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, SecretStorePlatfor
         const fs = yield* FileSystem.FileSystem;
         const baseDir = yield* fs.makeTempDirectoryScoped();
         const prefix = `${baseDir}/node`;
-        const entry = `${prefix}/lib/node_modules/t3/dist/bin.mjs`;
-        yield* fs.makeDirectory(`${prefix}/lib/node_modules/t3/dist`, { recursive: true });
-        yield* fs.makeDirectory(`${prefix}/bin`, { recursive: true });
+        const platform = yield* HostProcess.Platform;
+        const windows = platform === "win32";
+        const packageRoot = windows ? `${prefix}/node_modules/t3` : `${prefix}/lib/node_modules/t3`;
+        const entry = `${packageRoot}/dist/bin.mjs`;
+        yield* fs.makeDirectory(`${packageRoot}/dist`, { recursive: true });
         yield* fs.writeFileString(entry, "");
         yield* fs.writeFileString(
-          `${prefix}/lib/node_modules/t3/package.json`,
+          `${packageRoot}/package.json`,
           '{"name":"t3","version":"0.0.45","bin":{"t3":"./dist/bin.mjs"}}',
         );
-        yield* fs.symlink(entry, `${prefix}/bin/t3`);
+        if (windows) {
+          yield* fs.writeFileString(
+            `${prefix}/t3.cmd`,
+            '@node "%~dp0node_modules\\t3\\dist\\bin.mjs" %*',
+          );
+        } else {
+          yield* fs.makeDirectory(`${prefix}/bin`, { recursive: true });
+          yield* fs.symlink(entry, `${prefix}/bin/t3`);
+        }
         const config = yield* makeServerConfig(baseDir);
         yield* fs.makeDirectory(config.stateDir, { recursive: true });
         for (const mode of ["web", "desktop"] as const) {
@@ -122,16 +132,16 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, SecretStorePlatfor
             ),
             Effect.provideService(HostProcess.Arguments, ["node", entry]),
             Effect.provideService(HostProcess.IsExecutable, false),
-            Effect.provideService(HostProcess.Platform, "linux"),
             Effect.provideService(HostProcess.Environment, {}),
           );
           expect(descriptor.capabilities.serverInstallation).toEqual(
-            mode === "web" ? { kind: "npm-global", prefix } : undefined,
+            mode === "web" && !windows ? { kind: "npm-global", prefix } : undefined,
           );
           expect(descriptor.capabilities.serverSelfUpdate).toBe(
             mode === "web" ? undefined : "desktop-managed",
           );
           expect(descriptor.capabilities).toMatchObject({
+            agentProfileLaunch: true,
             settledWorktreeCleanup: true,
             storageCleanupRun: true,
             projectWorktreeCleanup: true,
