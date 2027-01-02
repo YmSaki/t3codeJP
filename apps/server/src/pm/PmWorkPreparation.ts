@@ -10,6 +10,7 @@ import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import { isWithinRoot } from "../workspace/KnownWorkspaces.ts";
 import { withWorkspaceLease } from "../workspace/workspaceLease.ts";
 import type { PmServiceOptions } from "./PmService.ts";
+import * as PmWorkPlanStore from "./PmWorkPlanStore.ts";
 
 const invalid = () => new PmWorkPlanError({ reason: "invalid" });
 
@@ -154,6 +155,6 @@ export const make = Effect.gen(function* () {
         });
       }),
     );
-  });
+  }, Effect.mapError(PmWorkPlanStore.failure));
   return { destination, create };
 });

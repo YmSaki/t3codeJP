@@ -64,6 +64,7 @@ import * as Stream from "effect/Stream";
 import type { DirectAppOwnedTasks } from "../orchestration-v2/ProjectionStore.ts";
 import { boardDelegatedTasks, stoppableDelegatedTaskIds } from "./pmBoardDelegations.core.ts";
 import * as PmStore from "./PmStore.ts";
+import * as PmWorkPlanStore from "./PmWorkPlanStore.ts";
 
 export type PmServiceError = PmStore.PmStoreError | PmThreadNotFoundError | PmDispatchError;
 
@@ -151,7 +152,7 @@ export interface PmServiceOptions {
       input: PmPrepareReservation,
       claim: NewPreparation,
       check: Effect.Effect<void, PmWorkPlanError>,
-    ) => Effect.Effect<void, unknown>;
+    ) => Effect.Effect<void, PmWorkPlanError>;
   };
   readonly localEnvironmentId?: EnvironmentId | undefined;
   readonly launchWorker?: PmWorkerLauncher | undefined;
@@ -775,7 +776,7 @@ export const make = Effect.fn("PmService.make")(function* (serviceOptions?: PmSe
       return yield* new PmWorkPlanError({ reason: "unavailable" });
     const check = Effect.gen(function* () {
       const disabled = yield* store.getGlobalKillSwitch.pipe(
-        Effect.mapError(() => new PmWorkPlanError({ reason: "storage" })),
+        Effect.mapError(PmWorkPlanStore.failure),
       );
       if (disabled) return yield* new PmWorkPlanError({ reason: "unavailable" });
     });
@@ -789,9 +790,7 @@ export const make = Effect.fn("PmService.make")(function* (serviceOptions?: PmSe
     );
     if (claim.replay) return claim.reservation;
     const current = Effect.andThen(check, store.checkPreparation(input, claim.launchId));
-    yield* preparation
-      .create(input, claim, current)
-      .pipe(Effect.mapError(() => new PmWorkPlanError({ reason: "invalid" })));
+    yield* preparation.create(input, claim, current);
     const reservation = (yield* readReservations(input)).find((row) => row.wpId === input.wpId);
     if (!reservation?.target?.preparation?.worktreePath)
       return yield* new PmWorkPlanError({ reason: "unavailable" });

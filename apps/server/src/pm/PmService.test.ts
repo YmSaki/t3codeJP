@@ -19,6 +19,7 @@ import type {
 } from "@t3tools/contracts/orchestrationV2";
 import {
   type PmSaveWorkPlanInput,
+  PmWorkPlanError,
   PmDispatchError,
   type PmWorkerPolicy,
   type WorkerContextBrief,
@@ -1370,7 +1371,7 @@ it.effect(
                 create: () =>
                   Effect.sync(() => {
                     preparations++;
-                  }).pipe(Effect.andThen(Effect.fail("interrupted"))),
+                  }).pipe(Effect.andThen(Effect.fail(new PmWorkPlanError({ reason: "storage" })))),
               },
             },
             file,

@@ -1,5 +1,3 @@
-import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
-import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
 import { CommandId, EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
@@ -9,32 +7,19 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as SqlClient from "effect/sql/SqlClient";
-import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
-import * as ServerConfig from "../config.ts";
+import * as McpToolkitSupport from "../../testkit/McpToolkitSupport.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
-import * as ProviderAdapterRegistry from "../orchestration-v2/ProviderAdapterRegistry.ts";
-import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
-import * as SqlitePersistence from "../persistence/Sqlite.ts";
-import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
-import * as ProjectCloneTracker from "../project/ProjectCloneTracker.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import { withWorkspaceLease } from "../workspace/workspaceLease.ts";
 import * as PmService from "./PmService.ts";
 import * as PmStore from "./PmStore.ts";
 import * as Preparation from "./PmWorkPreparation.ts";
 
-const db = SqlitePersistence.layerMemory;
-const fixture = Layer.mergeAll(
-  ProviderReplayHarness.layerWithRegistry(
-    { name: "pm-work-preparation" },
-    ProviderAdapterRegistry.layerFromAdapters([]),
-    { databaseLayer: db, runEffectWorker: false },
+const fixture = PmStore.layer.pipe(
+  Layer.provideMerge(
+    McpToolkitSupport.makeMcpTestBaseLayer({ name: "pm-work-preparation", prefix: "pm-checkout-" }),
   ),
-  PmStore.layer.pipe(Layer.provideMerge(db)),
-  GitVcsDriver.layer.pipe(
-    Layer.provideMerge(ServerConfig.layerTest(process.cwd(), { prefix: "pm-checkout-" })),
-  ),
-).pipe(Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)));
+);
 
 it.live(
   "creates a reserved empty parent at a pinned local commit once and freezes uncertain checkouts",
@@ -75,47 +60,29 @@ it.live(
       const testScope = yield* Effect.scope;
       const removable = yield* Deferred.make<boolean>();
       const preparation = yield* Preparation.make.pipe(
-        Effect.provide(
-          Layer.mergeAll(
-            Layer.succeed(GitVcsDriver.GitVcsDriver, {
-              ...git,
-              execute: (args) =>
-                Effect.gen(function* () {
-                  expect((yield* GitVcsDriver.RepositoryHooks)._tag).toBe("none");
-                  expect(args.env?.GIT_NO_LAZY_FETCH).toBe("1");
-                  expect(args.env?.GIT_ALLOW_PROTOCOL).toBe("");
-                  expect(args.args).not.toContain("fetch");
-                  const result = yield* git.execute(args);
-                  if (args.args.includes("worktree") && args.args.includes("add")) {
-                    const checkout = args.args.at(-2)!;
-                    const id = ThreadId.make(path.basename(checkout).slice("t3-wp-".length));
-                    // A removal waiting on the checkout must observe the persisted parent.
-                    yield* withWorkspaceLease(
-                      checkout,
-                      engine
-                        .getThreadShell(id)
-                        .pipe(
-                          Effect.flatMap((shell) => Deferred.succeed(removable, shell !== null)),
-                        ),
-                    ).pipe(Effect.forkIn(testScope));
-                  }
-                  return result;
-                }),
+        Effect.provideService(GitVcsDriver.GitVcsDriver, {
+          ...git,
+          execute: (args) =>
+            Effect.gen(function* () {
+              expect((yield* GitVcsDriver.RepositoryHooks)._tag).toBe("none");
+              expect(args.env?.GIT_NO_LAZY_FETCH).toBe("1");
+              expect(args.env?.GIT_ALLOW_PROTOCOL).toBe("");
+              expect(args.args).not.toContain("fetch");
+              const result = yield* git.execute(args);
+              if (args.args.includes("worktree") && args.args.includes("add")) {
+                const checkout = args.args.at(-2)!;
+                const id = ThreadId.make(path.basename(checkout).slice("t3-wp-".length));
+                // A removal waiting on the checkout must observe the persisted parent.
+                yield* withWorkspaceLease(
+                  checkout,
+                  engine
+                    .getThreadShell(id)
+                    .pipe(Effect.flatMap((shell) => Deferred.succeed(removable, shell !== null))),
+                ).pipe(Effect.forkIn(testScope));
+              }
+              return result;
             }),
-            Layer.mock(ThreadManagement.ThreadManagementService)({
-              dispatch: engine.dispatch,
-              getThreadRecords: engine.getThreadRecords,
-              assertProviderInstanceEnabled: () => Effect.void,
-            }),
-            Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
-              namedProjectsRoot: root,
-              isScratchProject: () => Effect.succeed(false),
-            }),
-            Layer.mock(ProjectCloneTracker.ProjectCloneTracker)({
-              get: () => Effect.succeed(null),
-            }),
-          ),
-        ),
+        }),
       );
       const pm = yield* PmService.make({ localEnvironmentId: environmentId, preparation });
       yield* sql`INSERT INTO projection_projects (project_id,title,workspace_root,scripts_json,created_at,updated_at)
