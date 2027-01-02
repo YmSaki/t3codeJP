@@ -31,7 +31,7 @@ import * as OrchestrationMcp from "../mcp/OrchestratorMcpService.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as ThreadLaunch from "../orchestration-v2/ThreadLaunchService.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
-import { ProjectToolkit } from "../mcp/toolkits/project/tools.ts";
+import { ProjectToolkit, unresolvedDelegationBase } from "../mcp/toolkits/project/tools.ts";
 import * as PeerForwarding from "../peer/PeerForwarding.ts";
 import { unsupportedDelegationBase } from "../peer/PeerMcpClient.ts";
 import * as RemoteDelegation from "../peer/RemoteDelegation.ts";
@@ -342,9 +342,13 @@ export const makePmRuntimeOptions = (deps: PmRuntimeDeps): PmService.PmServiceOp
             request.clientKey,
             cause === RemoteDelegation.worktreeBaseRequired || cause === unsupportedDelegationBase
               ? cause.message
-              : cause.code === "model_unavailable"
-                ? `Model ${model ?? pm.modelSelection.model} is not available on provider ${request.providerInstanceId ?? pm.modelSelection.instanceId} in project ${request.projectId} in ${request.environmentId}. orchestrator_capabilities with environmentId ${request.environmentId} lists its models.`
-                : undefined,
+              : request.baseRef !== undefined &&
+                  cause.code === "invalid_request" &&
+                  cause.message === unresolvedDelegationBase(request.baseRef)
+                ? unresolvedDelegationBase(request.baseRef)
+                : cause.code === "model_unavailable"
+                  ? `Model ${model ?? pm.modelSelection.model} is not available on provider ${request.providerInstanceId ?? pm.modelSelection.instanceId} in project ${request.projectId} in ${request.environmentId}. orchestrator_capabilities with environmentId ${request.environmentId} lists its models.`
+                  : undefined,
           ),
         ),
       );

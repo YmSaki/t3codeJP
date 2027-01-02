@@ -74,7 +74,7 @@ import {
   unavailable,
 } from "../../threadAccess.ts";
 import { ThreadToolkit } from "../thread/tools.ts";
-import { type ProjectListRow, ProjectToolkit } from "./tools.ts";
+import { type ProjectListRow, ProjectToolkit, unresolvedDelegationBase } from "./tools.ts";
 
 const isAboveCeilingError = Schema.is(OrchestratorRuntimeModeAboveCeilingError);
 const isMissingFolderError = Schema.is(WorkspacePaths.WorkspaceRootNotExistsError);
@@ -502,7 +502,7 @@ const launchesThread = McpToolAccess.startsThreads(
         const revision = input.workspaceStrategy.baseRef;
         const invalidBase = new OrchestratorMcpFailure({
           code: "invalid_request",
-          message: `Cannot resolve delegated baseRef "${revision}" to a commit in this project.`,
+          message: unresolvedDelegationBase(revision),
         });
         // Retries use the accepted run's stored SHA, even after the original branch disappears.
         let baseRef = "HEAD";

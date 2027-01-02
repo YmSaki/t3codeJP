@@ -3096,7 +3096,9 @@ it.live(
           const missing = yield* a.call("delegate_task", { ...named, baseRef: "absent" });
           expect(missing.isError).toBe(true);
           expect(JSON.stringify(missing.content)).toContain("absent");
-          expect((yield* batch(undefined, "absent")).isError).toBe(true);
+          const missingBatch = yield* batch(undefined, "absent");
+          expect(missingBatch.isError).toBe(true);
+          expect(JSON.stringify(missingBatch.content)).toContain("baseRef");
           expect((yield* a.call("delegate_task", { ...named, isolation: "shared" })).isError).toBe(
             true,
           );
