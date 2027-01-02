@@ -70,7 +70,7 @@ export const UPSTREAM_REFERENCE_BASELINE: ReadonlyArray<{
   {
     file: "apps/server/src/push/WebPushStore.ts",
     refs: { "t3.codes": 1 },
-    reason: BRAND,
+    reason: "Recognize the legacy VAPID contact without replacing existing keys or subscriptions.",
     tracking: ["#137"],
   },
   {
@@ -105,11 +105,5 @@ export const UPSTREAM_REFERENCE_BASELINE: ReadonlyArray<{
     },
     reason: "Reject upstream overrides. Allow pasted links and the fixed desktop Connect opt-in.",
     tracking: ["#103", "#125"],
-  },
-  {
-    file: "packages/source-control-github/src/server/githubStackRebase.ts",
-    refs: { "t3.codes": 1 },
-    reason: BRAND,
-    tracking: ["#137"],
   },
 ];

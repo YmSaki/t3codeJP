@@ -86,6 +86,15 @@ it.layer(layer)("cascadeRebaseStack", (it) => {
       const top = yield* repo.head("feat/answer-doc");
       expect(yield* repo.git("rev-parse", `${bottom}~1`)).toBe(main);
       expect(yield* repo.git("rev-parse", `${top}~1`)).toBe(bottom);
+      const identities = yield* repo.git(
+        "log",
+        "--format=%an <%ae> | %cn <%ce>",
+        `${main}..${top}`,
+      );
+      expect(identities.split("\n")).toEqual([
+        "t <t@t> | T3CodeJP <noreply@t3codejp.invalid>",
+        "t <t@t> | T3CodeJP <noreply@t3codejp.invalid>",
+      ]);
       expect(yield* repo.git("log", "--format=%s", `${bottom}..${top}`)).toBe(
         "B: document the answer",
       );

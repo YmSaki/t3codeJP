@@ -175,9 +175,34 @@ it.effect("keeps a generated VAPID private key out of SQLite and serves one key 
       { concurrency: "unbounded" },
     );
     expect(new Set(results.map((record) => record.publicKey)).size).toBe(1);
+    expect(results[0]!.subject).toBe("https://github.com/YmSaki/t3codeJP/issues");
     expect(yield* readRowPrivateKey).toBe(`secret-store:${secretName}`);
     const secret = yield* secrets.get(secretName);
     expect(Buffer.from(Option.getOrThrow(secret)).toString()).toBe(results[0]!.privateKeyPkcs8Pem);
+  }).pipe(Effect.provide(testLayer())),
+);
+
+it.effect("resolves the old default contact without replacing the stored key or subscription", () =>
+  Effect.gen(function* () {
+    const store = yield* makeStore;
+    const sql = yield* SqlClient.SqlClient;
+    const original = yield* store.ensureVapidKeys();
+    const subscription = yield* store.upsertSubscription({
+      endpoint: "https://push.example.com/active",
+      keys: { p256dh: "p256", auth: "auth" },
+    });
+    yield* sql`UPDATE web_push_vapid_keys SET subject = 'mailto:selfhost@t3.codes'`;
+
+    const reopened = yield* makeStore;
+    const current = yield* reopened.ensureVapidKeys();
+    expect(current.subject).toBe("https://github.com/YmSaki/t3codeJP/issues");
+    expect(current.publicKey).toBe(original.publicKey);
+    expect(current.createdAt).toBe(original.createdAt);
+    expect(yield* reopened.getSubscription(subscription.id)).toEqual(subscription);
+    const custom = yield* reopened.getVapidPublicKey("mailto:ops@example.com");
+    expect(custom).toEqual({ publicKey: original.publicKey, subject: "mailto:ops@example.com" });
+    const [row] = yield* sql`SELECT subject FROM web_push_vapid_keys WHERE id = 'default'`;
+    expect(row?.subject).toBe("mailto:selfhost@t3.codes");
   }).pipe(Effect.provide(testLayer())),
 );
 
