@@ -168,17 +168,17 @@ export function clientRpcRequiredScopes(
   method: string,
   input: unknown,
 ): readonly AuthEnvironmentScope[] {
-  if (method === WS_METHODS.gitPreparePullRequestThread && input !== undefined) {
-    const payload = decodePrepareThread(input);
-    if (payload.mode === "worktree" && payload.threadId !== undefined)
-      return [AuthSourceControlWriteScope, AuthOrchestrationOperateScope];
-  }
   if (
     method === ORCHESTRATION_V2_WS_METHODS.listAgentProfiles ||
     method === ORCHESTRATION_V2_WS_METHODS.previewAgentProfile ||
     method === ORCHESTRATION_V2_WS_METHODS.launchProfileThread
   )
     return [AuthOrchestrationOperateScope, AuthFilesystemReadScope];
+  if (method === WS_METHODS.gitPreparePullRequestThread && input !== undefined) {
+    const payload = decodePrepareThread(input);
+    if (payload.mode === "worktree" && payload.threadId !== undefined)
+      return [AuthSourceControlWriteScope, AuthOrchestrationOperateScope];
+  }
   if (method === WS_METHODS.gitRunStackedAction && input !== undefined) {
     const payload = decodeStackedAction(input);
     if (
