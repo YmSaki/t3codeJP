@@ -373,3 +373,36 @@ export const PmWorklogSnapshot = Schema.Struct({
   ),
 });
 export type PmWorklogSnapshot = typeof PmWorklogSnapshot.Type;
+
+export const canReserveWorkPackage = (wp: PmWorkPackage) =>
+  !wp.withdrawn && wp.stage !== "closed" && wp.stage !== "merged";
+
+export const PmReadReservations = Schema.Struct({
+  environmentId: EnvironmentId,
+  pmThreadId: ThreadId,
+  planId: planKey,
+});
+export type PmReadReservations = typeof PmReadReservations.Type;
+
+export const PmChangeReservation = Schema.Struct({
+  ...PmReadReservations.fields,
+  commandId: CommandId,
+  wpId: planKey,
+  revision: PositiveInt,
+  expectedVersion: NonNegativeInt,
+  action: Schema.Literals(["reserve", "release"]),
+});
+export type PmChangeReservation = typeof PmChangeReservation.Type;
+
+export const PmWorkReservation = Schema.Struct({
+  wpId: planKey,
+  version: PositiveInt,
+  target: Schema.NullOr(
+    Schema.Struct({
+      parentThreadId: ThreadId,
+      projectId: ProjectId,
+      branch: planKey,
+    }),
+  ),
+});
+export type PmWorkReservation = typeof PmWorkReservation.Type;

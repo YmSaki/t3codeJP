@@ -589,6 +589,9 @@ import {
   MetaProjectUpdateResult,
 } from "./metaProject.ts";
 import {
+  PmReadReservations,
+  PmChangeReservation,
+  PmWorkReservation,
   PmGetWorkPlanInput,
   PmWorkPlanSummary,
   PmSaveWorkPlanInput,
@@ -984,6 +987,8 @@ export const WS_METHODS = {
 
   kanbanListBoard: "kanban.listBoard",
   kanbanMoveCard: "kanban.moveCard",
+  pmReadReservations: "pm.readReservations",
+  pmChangeReservation: "pm.changeReservation",
   pmListWorkPlans: "pm.listWorkPlans",
   pmGetWorkPlan: "pm.getWorkPlan",
   pmSaveWorkPlan: "pm.saveWorkPlan",
@@ -3334,6 +3339,16 @@ const WsKanbanMoveCardRpc = Rpc.make(WS_METHODS.kanbanMoveCard, {
 });
 
 const workPlanError = Schema.Union([PmWorkPlanError, EnvironmentAuthorizationError]);
+const WsPmReadReservationsRpc = Rpc.make(WS_METHODS.pmReadReservations, {
+  payload: PmReadReservations,
+  success: Schema.Array(PmWorkReservation),
+  error: workPlanError,
+});
+const WsPmChangeReservationRpc = Rpc.make(WS_METHODS.pmChangeReservation, {
+  payload: PmChangeReservation,
+  success: PmWorkReservation,
+  error: workPlanError,
+});
 const WsPmListWorkPlansRpc = Rpc.make(WS_METHODS.pmListWorkPlans, {
   payload: Schema.Struct({ pmThreadId: ThreadId }),
   success: Schema.Array(PmWorkPlanSummary),
@@ -4054,6 +4069,8 @@ export const WsRpcGroup = RpcGroup.make(
   WsMetaProjectsGetRollupRpc,
   WsKanbanListBoardRpc,
   WsKanbanMoveCardRpc,
+  WsPmReadReservationsRpc,
+  WsPmChangeReservationRpc,
   WsPmListWorkPlansRpc,
   WsPmGetWorkPlanRpc,
   WsPmSaveWorkPlanRpc,

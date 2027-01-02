@@ -18,6 +18,12 @@ import { createEnvironmentRpcCommand, createEnvironmentRpcQueryAtomFamily } from
 export function createPmBoardEnvironmentAtoms<R, E>(
   runtime: Atom.AtomRuntime<EnvironmentRegistry | R, E>,
 ) {
+  const reservations = createEnvironmentRpcQueryAtomFamily(runtime, {
+    label: "environment-data:pm:reservations",
+    tag: WS_METHODS.pmReadReservations,
+    staleTimeMs: 5_000,
+    refreshIntervalMs: 15_000,
+  });
   const workPlans = createEnvironmentRpcQueryAtomFamily(runtime, {
     label: "environment-data:pm:plans",
     tag: WS_METHODS.pmListWorkPlans,
@@ -46,6 +52,20 @@ export function createPmBoardEnvironmentAtoms<R, E>(
     });
 
   return {
+    reservations,
+    changeReservation: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:pm:change-reservation",
+      tag: WS_METHODS.pmChangeReservation,
+      onSuccess: ({ environmentId, input }, registry) =>
+        Effect.sync(() => {
+          registry.refresh(
+            reservations({
+              environmentId,
+              input: { environmentId, pmThreadId: input.pmThreadId, planId: input.planId },
+            }),
+          );
+        }),
+    }),
     workPlans,
     workPlan,
     saveWorkPlan: createEnvironmentRpcCommand(runtime, {
