@@ -124,7 +124,10 @@ For desktop and standalone servers, move data on the machine running the
 agents. For a remote host, keep a way to reach it directly, such as SSH.
 
 1. Check the [supported import history](./updating.md#database-compatibility).
-   Stop both apps and their servers, including any background service.
+   In **Settings → Scheduled tasks** on the source host, note which tasks
+   are enabled and pause them. Wait for active runs to finish. The copy
+   includes schedules, so a task due during the move could run on both hosts.
+   Stop both installations, including any background service.
    [Back up both homes](./updating.md#before-you-update).
 2. Copy the entire upstream `userdata` folder into an empty T3CodeJP home.
    With the defaults, the copy is `~/.t3codejp/userdata`. If you set a custom
@@ -134,8 +137,11 @@ agents. For a remote host, keep a way to reach it directly, such as SSH.
    and desktop profile.
 3. Start the fork on the copy. Check a saved message, its attachment, settings
    and provider access before pairing other devices or installing a service.
-   If the import fails, stop the fork, keep the copy for diagnosis and restart
-   the original installation with its original home.
+4. After a successful move, resume the previously enabled tasks only on the
+   destination. If a one-time task came due during the move, check its history
+   and choose a future time only if it still needs to run. For a trial, leave
+   tasks paused on the copy. If you go back, stop the fork first and resume
+   tasks only on the original installation with its original home.
 
 On Linux, removing the `t3codejp` Debian package or deleting its AppImage keeps
 your data. Back it up before deleting the data directory yourself.

@@ -241,9 +241,11 @@ secrets `T3CODEJP_WEB_VERCEL_TOKEN`, `T3CODEJP_WEB_VERCEL_ORG_ID`, and
 [fork's Clerk and relay repository variables](./connect-setup.md#t3codejp-production).
 
 Set the repository variable `T3CODEJP_WEB_PUBLISH=true` to deploy automatically
-after a fork Stable or Nightly GitHub Release succeeds. For initial deployment,
-a retry, or a rollback, run **Deploy fork hosted Web** from `main` with the
-published release tag. The workflow checks for all CLI archives, installer
+after a fork Stable or Nightly GitHub Release succeeds. Setting it to `false`
+only stops automatic publication. A manual **Deploy fork hosted Web** run
+from `main` can still publish to the configured domains. For initial deployment,
+a retry, or a rollback, verify the target channel and use its published release
+tag. The workflow checks for all CLI archives, installer
 scripts, release metadata, and checksums, then builds the Web client from the
 release commit. After the Vercel build succeeds, Stable updates the Stable
 domain and router. Nightly updates its own domain.
@@ -285,13 +287,14 @@ an EAS project have OTA disabled.
 ### Installation identity and existing data
 
 The fork's application ID is `io.github.ymsaki.t3codejp`, its URL scheme is
-`t3codejp`, and its default production home is `~/.t3codejp`. `T3CODE_HOME` and
-`--home-dir` remain explicit overrides. Development worktrees keep their isolated
-`.t3` directory. Avoid setting a shared home when running official and fork builds
-side by side.
+`t3codejp`, and its default production home is `~/.t3codejp`. The released CLI
+accepts `--base-dir` or `T3CODE_HOME` to select another home. Development
+worktrees keep their isolated `.t3` directory. Avoid setting a shared home when
+running official and fork builds side by side.
 
 The fork does not automatically import the official app's Electron profile or
-`~/.t3/userdata`. Keep the official installation and a stopped, complete backup before
+`~/.t3/userdata`. [Pause scheduled tasks before copying](../user/install.md#keep-upstream-installed-or-move-its-data)
+and resume them on only one host. Keep the official installation and a stopped, complete backup before
 trying an explicit migration. Do not point a fork at the only copy of official data.
 Copying a database alone omits settings, secrets, attachments, and other stored files;
 an active SQLite database may also have uncheckpointed WAL contents. Migration must
