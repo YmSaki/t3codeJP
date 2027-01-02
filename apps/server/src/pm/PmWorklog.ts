@@ -121,7 +121,7 @@ export const make = Effect.gen(function* () {
       return { choices, runs };
     },
     sql.withTransaction,
-    Effect.mapError(() => new PmWorkPlanError({ reason: "storage" })),
+    Effect.mapError(PmWorkPlanStore.failure),
   );
 
   const linkWorklog = Effect.fn("PmStore.linkWorklog")(
@@ -153,9 +153,7 @@ export const make = Effect.gen(function* () {
     `;
     },
     sql.withTransaction,
-    Effect.mapError((error) =>
-      error instanceof PmWorkPlanError ? error : new PmWorkPlanError({ reason: "storage" }),
-    ),
+    Effect.mapError(PmWorkPlanStore.failure),
   );
 
   return { readWorklog, linkWorklog };

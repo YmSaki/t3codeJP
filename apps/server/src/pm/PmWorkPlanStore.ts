@@ -16,7 +16,7 @@ const decodeSummaries = Schema.decodeUnknownEffect(
   Schema.Array(Schema.fromJsonString(PmWorkPlanSummary)),
 );
 
-const failure = (cause: unknown) =>
+export const failure = (cause: unknown) =>
   cause instanceof PmWorkPlanError ? cause : new PmWorkPlanError({ reason: "storage" });
 
 export const activePmThreads = Effect.gen(function* () {

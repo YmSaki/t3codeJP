@@ -20,6 +20,7 @@ import { useAtomCommand } from "~/state/use-atom-command";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 
+const isEstimate = Schema.is(Schema.NullOr(PlannedMinutes));
 const stages = {
   unstarted: msg("Not started"),
   preparing: msg("Preparing"),
@@ -212,7 +213,7 @@ function PlanEditor({
         .filter(Boolean);
     const minutes = (i: number) =>
       value("minutes" + i) === "" ? null : Number(value("minutes" + i));
-    if (estimates && rows.some((i) => !Schema.is(Schema.NullOr(PlannedMinutes))(minutes(i)))) {
+    if (estimates && rows.some((i) => !isEstimate(minutes(i)))) {
       setError(gt`Enter a positive whole number of minutes or leave blank.`);
       return;
     }
