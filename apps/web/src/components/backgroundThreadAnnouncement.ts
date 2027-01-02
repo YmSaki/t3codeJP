@@ -37,7 +37,7 @@ export function resolveBackgroundThreadRequest(
     readonly source: Pick<SidebarThreadSummary["source"], "pendingRuntimeRequest">;
   },
 ): Pick<BackgroundThreadSnapshot, "request" | "requestId"> {
-  const ownRequestId = thread.source.pendingRuntimeRequest?.id ?? null;
+  const ownRequestId = thread.source?.pendingRuntimeRequest?.id ?? null;
   if (thread.hasPendingApprovals) return { request: "approval", requestId: ownRequestId };
   if (thread.pendingSubagentRequest === "approval") return { request: "approval", requestId: null };
   if (thread.hasPendingUserInput) return { request: "input", requestId: ownRequestId };
@@ -55,12 +55,15 @@ export function resolveBackgroundThreadRunStatus(thread: {
     | "latestRunQuiet"
     | "latestRunStopRequested"
     | "pendingBackgroundTasks"
-  >;
+  > &
+    Partial<Pick<SidebarThreadSummary["source"], "pendingRuntimeRequest">>;
 }): OrchestrationV2RunStatus | null {
   const status = thread.latestRun?.status ?? null;
   if (
     status === "completed" &&
-    (thread.source.latestRunStopRequested === true ||
+    (!thread.source ||
+      thread.source.pendingRuntimeRequest?.awaitingDelegator ||
+      thread.source.latestRunStopRequested === true ||
       thread.source.latestRunQuiet === true ||
       backgroundWorkHoldsCompletion(thread.pendingBackgroundTasks) ||
       monitorHoldsWakeCompletion(thread.source))

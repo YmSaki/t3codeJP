@@ -163,9 +163,9 @@ const question = Schema.Struct({
 const PendingRequestTool = Tool.make("t3_pending_request", {
   ...commandTool,
   description:
-    "Pending user questions in a thread. Omit `threadId` for this thread. list: their ids; approvals are not listed. read: one by `requestId`. respond: answer one with `answers` and an optional `rationale`; this cannot approve a permission request.",
+    "Questions only, never approvals. list IDs, read by requestId, respond with answers and rationale for blocked tasks. To escalate set answers to reason, options with impacts, recommendation and reference.",
   parameters: Schema.Struct({
-    action: Schema.Literals(["list", "read", "respond"]),
+    action: Schema.Literals(["list", "read", "respond", "escalate"]),
     environmentId: OrchestratorMcpEnvironmentTarget,
     threadId: Schema.optional(ThreadId),
     requestId: Schema.optional(RuntimeRequestId),
@@ -294,7 +294,7 @@ const SubmitOutputTool = Tool.make("t3_submit_output", {
 const AskDelegatorTool = Tool.make("t3_ask_delegator", {
   ...commandTool,
   description:
-    "Ask the thread that delegated your task a question it must decide. Then end your turn; the task waits, and the answer arrives here as a message.",
+    "Ask your delegator for a required decision, then end your turn. Work waits for an answer here.",
   parameters: Schema.Struct({
     questions: Schema.NonEmptyArray(
       Schema.Struct({

@@ -28,6 +28,8 @@ import * as DateTime from "effect/DateTime";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
+  announcedUserInputRequestId,
+  derivePendingUserInputs,
   deriveCanInterruptRunningThread,
   deriveTimelineEntriesFromVisibleTurnItems,
   deriveTimelineEntriesFromVisibleTurnItemsWithState,
@@ -64,6 +66,32 @@ function streamingPlanArtifact(
     status,
   };
 }
+
+it("shows escalations, ordinary questions, then delegator checks regardless of age", () => {
+  const card = {
+    requestId: RuntimeRequestId.make("held"),
+    createdAt: "2026-06-20T01:00:00Z",
+    responseCapability: "message" as const,
+    dismissible: true,
+    questions: [],
+  };
+  const held = { ...card, awaitingDelegator: true as const };
+  expect(announcedUserInputRequestId(held, null)).toBeNull();
+  expect(announcedUserInputRequestId(held, card.requestId)).toEqual(
+    announcedUserInputRequestId({ ...card, escalation: null }, card.requestId),
+  );
+  const ordered = derivePendingUserInputs([
+    { ...card, awaitingDelegator: true },
+    { ...card, createdAt: "2026-06-20T02:00:00Z", requestId: RuntimeRequestId.make("ordinary") },
+    {
+      ...card,
+      createdAt: "2026-06-20T03:00:00Z",
+      requestId: RuntimeRequestId.make("escalated"),
+      escalation: null,
+    },
+  ]);
+  expect(ordered.map((q) => q.requestId)).toEqual(["escalated", "ordinary", "held"]);
+});
 
 describe("V2 session presentation", () => {
   it("uses run status as the settlement boundary", () => {

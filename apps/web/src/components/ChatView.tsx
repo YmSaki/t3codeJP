@@ -224,6 +224,7 @@ import { isElectron } from "../env";
 import { useActiveThreadRef } from "../hooks/useActiveThreadRef";
 import { formatAssistantCitationForComposer } from "../composer-logic";
 import {
+  announcedUserInputRequestId,
   deriveTimelineEntriesFromVisibleTurnItems,
   derivePhase,
   deriveActiveWorkStartedAt,
@@ -4433,14 +4434,21 @@ export default function ChatView(props: ChatViewProps) {
                   awaitingUser={
                     activePendingApproval !== null
                       ? "approval"
-                      : activePendingUserInput !== null ||
+                      : (activePendingUserInput !== null &&
+                            !activePendingUserInput.awaitingDelegator) ||
                           // A secret request has no runtime request; the shell carries it.
                           activeThreadShell?.hasPendingUserInput === true
                         ? "input"
                         : null
                   }
                   awaitingRequestId={
-                    activePendingApproval?.requestId ?? activePendingUserInput?.requestId ?? null
+                    activePendingApproval?.requestId ??
+                    announcedUserInputRequestId(
+                      activePendingUserInput,
+                      activeThreadShell?.hasPendingUserInput
+                        ? (activeThreadShell.source?.pendingRuntimeRequest?.id ?? null)
+                        : null,
+                    )
                   }
                   activeTurnStartedAt={activeWorkStartedAt}
                   providerStartingLabel={
@@ -4472,7 +4480,12 @@ export default function ChatView(props: ChatViewProps) {
                   runs={serverProjection?.runs ?? []}
                   latestRun={activeActivityRun}
                   composerChecklistId={workChecklist?.id ?? null}
-                  announcedRun={announcedRun(activeActivityRun, serverProjection?.runs ?? [])}
+                  announcedRun={announcedRun(
+                    activeActivityRun,
+                    serverProjection?.runs ?? [],
+                    activePendingUserInput?.awaitingDelegator ||
+                      activeThreadShell?.source?.pendingRuntimeRequest?.awaitingDelegator,
+                  )}
                   detailBehindShell={isDetailBehindShell(
                     activeLatestRun,
                     activeThreadShell?.latestRun ?? null,

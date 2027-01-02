@@ -123,6 +123,7 @@ export type PmMetaProjectResolver = (
 export type PmDelegatedTaskLister = (
   pmThreadId: ThreadId,
   workers: ReadonlyArray<Pick<PmStore.PmWorkerDispatchRecord, "environmentId" | "workerThreadId">>,
+  includeQuestions: boolean,
 ) => Effect.Effect<DirectAppOwnedTasks, PmDispatchError>;
 
 export type PmDelegatedTaskCanceller = (input: {
@@ -386,13 +387,14 @@ export const make = Effect.fn("PmService.make")(function* (serviceOptions?: PmSe
   const readDelegatedTasks = Effect.fn("PmService.readDelegatedTasks")(function* (
     pmThreadId: ThreadId,
     workers: ReadonlyArray<PmStore.PmWorkerDispatchRecord>,
+    includeQuestions: boolean,
   ) {
     const lister = serviceOptions?.listDelegatedTasks;
     const hereEnvironmentId = serviceOptions?.localEnvironmentId;
     if (lister === undefined || hereEnvironmentId === undefined) {
       return yield* delegationsNotConfigured();
     }
-    const { tasks, total } = yield* lister(pmThreadId, workers);
+    const { tasks, total } = yield* lister(pmThreadId, workers, includeQuestions);
     return boardDelegatedTasks({ tasks, total, hereEnvironmentId, workers });
   });
 
@@ -404,7 +406,7 @@ export const make = Effect.fn("PmService.make")(function* (serviceOptions?: PmSe
     const workerRecords = yield* store.listWorkersByPmThread(pmThreadId);
     const delegated =
       options?.includeDelegatedTasks === true
-        ? yield* readDelegatedTasks(pmThreadId, workerRecords)
+        ? yield* readDelegatedTasks(pmThreadId, workerRecords, true)
         : undefined;
     const generatedAt = DateTime.formatIso(yield* DateTime.now);
     const pendingQuestions: Array<PmPendingQuestionSummary> = [];
@@ -444,7 +446,11 @@ export const make = Effect.fn("PmService.make")(function* (serviceOptions?: PmSe
   )(function* (input) {
     const config = yield* getConfig(input.threadId);
     if (config.role !== "pm") return null;
-    const board = yield* getBoardSnapshot(input.threadId);
+    const board = yield* getBoardSnapshot(input.threadId, {
+      includeDelegatedTasks:
+        serviceOptions?.listDelegatedTasks !== undefined &&
+        serviceOptions.localEnvironmentId !== undefined,
+    });
     const metaProject =
       input.metaProject === undefined
         ? yield* resolveMetaProject(config.metaProjectId)
@@ -674,7 +680,7 @@ export const make = Effect.fn("PmService.make")(function* (serviceOptions?: PmSe
     const stopDelegations = Effect.fn("PmService.stopDelegations")(function* () {
       const canceller = serviceOptions?.cancelDelegatedTasks;
       if (canceller === undefined) return yield* delegationsNotConfigured();
-      const { rows } = yield* readDelegatedTasks(input.pmThreadId, existingWorkers);
+      const { rows } = yield* readDelegatedTasks(input.pmThreadId, existingWorkers, false);
       const taskIds = stoppableDelegatedTaskIds(rows);
       return taskIds.length === 0
         ? { cancelled: [], failed: [] }

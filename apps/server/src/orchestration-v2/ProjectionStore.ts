@@ -82,6 +82,7 @@ import {
   type OrchestrationV2ThreadForkSourcePoint,
   type OrchestrationV2Run,
   type OrchestrationV2RunAttempt,
+  type DelegatedQuestionSummary,
   type OrchestrationV2RuntimeRequest,
   type OrchestrationV2Subagent,
   type OrchestrationV2ThreadShellSnapshot,
@@ -352,6 +353,7 @@ export function isSnoozed(
   const snoozedAtMs = epochMillis(thread.snoozedAt);
   if (
     thread.pendingRuntimeRequest !== null &&
+    !thread.pendingRuntimeRequest.awaitingDelegator &&
     (thread.pendingRuntimeRequest.kind !== "user_input" ||
       snoozedAtMs === null ||
       DateTime.toEpochMillis(thread.pendingRuntimeRequest.createdAt) > snoozedAtMs)
@@ -692,6 +694,7 @@ export interface ProjectionRecordFilter {
   readonly monitorNotificationsOnly?: boolean;
   /** User messages that are monitor notifications or delegated-completion wakes, through their partial index. */
   readonly delegatedTaskMessagesOnly?: true;
+  readonly delegatedQuestionsOnly?: true;
   readonly delegatedDeliveriesOnly?: true;
   readonly mailboxDelivery?: { readonly messageId: MessageId; readonly parentRunId: RunId };
   readonly fullHandoffOmittingItemId?: TurnItemId;
@@ -922,6 +925,7 @@ export interface OlderSettledThreadsListing {
 }
 
 export interface DirectAppOwnedTaskSummary {
+  readonly question?: DelegatedQuestionSummary;
   readonly id: NodeId;
   readonly status: OrchestrationV2Subagent["status"];
   readonly title: string | null;
@@ -1098,6 +1102,7 @@ export interface ProjectionStoreV2Shape {
     threadId: ThreadId,
     options: {
       readonly finishedLimit: number;
+      readonly includeQuestions?: boolean;
       readonly excludedLocalThreadIds?: ReadonlyArray<ThreadId>;
       readonly excludedRemoteTargets?: ReadonlyArray<{
         readonly environmentId: EnvironmentId;
@@ -2618,6 +2623,11 @@ function pendingRuntimeRequestSummary(
     kind: request.kind,
     createdAt: request.createdAt,
     blocking: request.responseCapability.type !== "message" || request.blocking === true,
+    ...(request.kind === "user_input" && request.blocking
+      ? request.escalation === undefined
+        ? { awaitingDelegator: true }
+        : { userOnly: true }
+      : {}),
   };
 }
 
@@ -2703,6 +2713,9 @@ export function threadShellFromProjection(
       .toSorted(
         (left, right) =>
           Number(left.kind === "user_input") - Number(right.kind === "user_input") ||
+          Number(right.escalation !== undefined) - Number(left.escalation !== undefined) ||
+          Number(left.blocking === true && left.escalation === undefined) -
+            Number(right.blocking === true && right.escalation === undefined) ||
           DateTime.toEpochMillis(right.createdAt) - DateTime.toEpochMillis(left.createdAt),
       )[0] ?? null,
   );
@@ -2745,6 +2758,7 @@ export function threadShellFromProjection(
     if (
       waitingCard !== null &&
       (pendingRuntimeRequest === null ||
+        pendingRuntimeRequest.awaitingDelegator ||
         DateTime.toEpochMillis(waitingCard.createdAt) >=
           DateTime.toEpochMillis(pendingRuntimeRequest.createdAt))
     ) {
@@ -7142,6 +7156,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                   ${filter?.messageIds === undefined ? sql`` : sql`AND message_id IN (SELECT value FROM json_each(${encodeIdList(filter.messageIds)}))`}
                   ${filter?.messageRoles === undefined ? sql`` : sql`AND role IN (SELECT value FROM json_each(${encodeIdList(filter.messageRoles)}))`}
                   ${filter?.monitorNotificationsOnly === true ? sql`AND json_extract(payload_json, '$.notification.source.kind') = 'monitor'` : sql``}
+                  ${filter?.delegatedQuestionsOnly ? sql`AND message_id GLOB 'message:delegated-task-question:*'` : sql``}
                   ${filter?.delegatedTaskMessagesOnly === true ? sql`AND ${sql.literal(DELEGATED_TASK_MESSAGE_CONDITION)}` : sql``}
                   ${filter?.messageRunIds === undefined ? sql`` : sql`AND run_id IN (SELECT value FROM json_each(${encodeIdList(filter.messageRunIds)}))`}
                 ${
@@ -10739,8 +10754,74 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         const counted = yield* sql<{ readonly count: number }>`SELECT COUNT(*) AS count
         FROM orchestration_v2_projection_subagents AS task
         WHERE task.thread_id = ${threadId} AND task.origin = 'app_owned' AND ${includeTarget}`;
+        const children = [...unfinished, ...finished].flatMap((row) =>
+          row.child_live === 1 && row.child_thread_id !== null && row.remote_environment_id === null
+            ? [row.child_thread_id]
+            : [],
+        );
+        const questions = new Map<string, DelegatedQuestionSummary>();
+        if (options.includeQuestions !== false && children.length > 0) {
+          const rows = yield* sql<{
+            task_id: string;
+            question: string;
+            payload_json: string;
+            resumed: number;
+          }>`
+            WITH decisions AS (
+              SELECT COALESCE(json_extract(asking.payload_json,'$.delegatedTaskId'),
+                            json_extract(child.payload_json,'$.forkedFrom.nodeId')) AS task_id,
+                request.rowid AS request_row, item.rowid AS item_row, request.created_at
+              FROM orchestration_v2_projection_runtime_requests request
+              JOIN orchestration_v2_projection_threads child ON child.thread_id = request.thread_id
+              JOIN orchestration_v2_projection_turn_items item ON item.thread_id = request.thread_id
+                AND item.node_id = request.node_id AND item.type = 'user_input_request'
+                AND json_extract(item.payload_json,'$.requestId') = request.runtime_request_id
+              JOIN orchestration_v2_projection_runs asking ON asking.run_id = item.run_id AND asking.thread_id = child.thread_id
+              WHERE request.thread_id IN ${sql.in(children)} AND request.kind = 'user_input'
+                AND (request.status = 'pending' OR json_type(request.payload_json,'$.answeredBy') = 'object')
+                AND json_extract(request.payload_json,'$.blocking') = 1
+            ), ranked AS (
+              SELECT *, ROW_NUMBER() OVER (
+                PARTITION BY task_id ORDER BY created_at DESC, request_row DESC
+              ) AS position FROM decisions
+            )
+            SELECT ranked.task_id,
+              (SELECT group_concat(json_extract(value,'$.question'), char(10))
+                 FROM json_each(item.payload_json,'$.questions')) AS question,
+              request.payload_json,
+              EXISTS (SELECT 1 FROM orchestration_v2_projection_messages reply
+                JOIN orchestration_v2_projection_runs continuation ON continuation.run_id = reply.run_id
+                AND continuation.thread_id = reply.thread_id
+                WHERE reply.thread_id = request.thread_id
+                AND reply.message_id = 'async-answer:' || request.runtime_request_id
+                AND json_extract(continuation.payload_json,'$.startedAt') IS NOT NULL
+                AND (json_extract(continuation.payload_json,'$.userMessageId') = reply.message_id
+                  OR EXISTS (SELECT 1 FROM orchestration_v2_projection_turn_items receipt
+                    WHERE receipt.thread_id = reply.thread_id AND receipt.run_id = reply.run_id
+                    AND receipt.type = 'user_message' AND receipt.status = 'completed'
+                    AND json_extract(receipt.payload_json,'$.messageId') = reply.message_id
+                    AND json_extract(receipt.payload_json,'$.inputIntent') IN ('steer','promoted_queued_to_steer')))) AS resumed
+            FROM ranked
+            JOIN orchestration_v2_projection_runtime_requests request ON request.rowid = ranked.request_row
+            JOIN orchestration_v2_projection_turn_items item ON item.rowid = ranked.item_row
+            WHERE ranked.position = 1
+          `;
+          for (const row of rows) {
+            if (!row.task_id || !row.question) continue;
+            const { answeredBy, escalation } = yield* decodeRuntimeRequestPayload(row.payload_json);
+            questions.set(row.task_id, {
+              question: row.question,
+              resumed: row.resumed === 1,
+              ...(answeredBy && { answeredBy }),
+              ...(escalation === undefined ? {} : { escalation }),
+            });
+          }
+        }
         return {
           tasks: [...unfinished, ...finished].map((row) => ({
+            ...(questions.has(row.subagent_id)
+              ? { question: questions.get(row.subagent_id)! }
+              : {}),
             id: NodeId.make(row.subagent_id),
             status: row.status,
             title: row.title,
@@ -13860,6 +13941,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 WHERE request.thread_id = t.thread_id
                   AND request.status = 'pending'
                 ORDER BY (request.kind = 'user_input') ASC,
+                  (json_type(request.payload_json,'$.escalation') IS NOT NULL) DESC,
+                  (json_extract(request.payload_json,'$.blocking') IS 1) ASC,
                   request.created_at DESC, request.runtime_request_id DESC
                 LIMIT 1
               ) AS pending_request_payload_json,
@@ -14630,6 +14713,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           if (
             waitingCard !== null &&
             (pendingRuntimeRequest === null ||
+              pendingRuntimeRequest.awaitingDelegator ||
               DateTime.toEpochMillis(waitingCard.createdAt) >=
                 DateTime.toEpochMillis(pendingRuntimeRequest.createdAt))
           ) {

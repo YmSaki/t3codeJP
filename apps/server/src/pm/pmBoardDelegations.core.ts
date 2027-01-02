@@ -35,6 +35,12 @@ export function boardDelegatedTasks(input: {
     return [
       {
         taskId: task.id,
+        ...(target &&
+        task.remoteChild === null &&
+        task.question &&
+        (task.question.answeredBy || isOrchestrationV2WorkActive(task.status))
+          ? { question: task.question }
+          : {}),
         environmentId: target?.environmentId ?? input.hereEnvironmentId,
         threadId: target?.threadId ?? null,
         label: task.remoteChild?.label ?? null,

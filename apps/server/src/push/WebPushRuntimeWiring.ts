@@ -23,6 +23,8 @@ export function toPushCandidate(event: OrchestrationV2DomainEvent): WebPushEvent
     case "runtime-request.updated": {
       const request = event.payload;
       if (request.status !== "pending") return null;
+      if (request.kind === "user_input" && request.blocking && request.escalation === undefined)
+        return null;
       if (request.kind === "dynamic_tool_call" || request.kind === "auth_refresh") return null;
       return {
         kind: request.kind === "user_input" ? "question_requested" : "approval_requested",

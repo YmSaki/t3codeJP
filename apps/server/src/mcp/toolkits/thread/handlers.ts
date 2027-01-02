@@ -6,6 +6,7 @@ import {
   type RunId,
   ThreadId,
 } from "@t3tools/contracts/baseSchemas";
+import { DelegatedQuestionEscalation } from "@t3tools/contracts/orchestrationV2";
 import type {
   OrchestrationV2ThreadProjection,
   OrchestrationV2Command,
@@ -127,6 +128,8 @@ export function normalizeAnswerKeys(
   );
   return changed ? normalized : answers;
 }
+
+const decodeEscalation = Schema.decodeUnknownOption(DelegatedQuestionEscalation);
 
 const readQuestion = Effect.fn("mcp.readQuestion")(function* (input: {
   threadId?: ThreadId | undefined;
@@ -341,7 +344,7 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
     ),
   ),
   t3_pending_request: McpToolAccess.either(
-    (input) => input.action !== "respond",
+    (input) => input.action === "list" || input.action === "read",
     McpToolAccess.reads((input) =>
       Effect.gen(function* () {
         if (input.action === "list") {
@@ -362,11 +365,33 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
     writesThread((input) =>
       Effect.gen(function* () {
         const requestId = yield* required(input.requestId, "requestId");
-        const answers = yield* required(input.answers, "answers");
         const { threads, projection, request, item } = yield* readQuestion({
           threadId: input.threadId,
           requestId,
         });
+        const scope = yield* McpInvocationContext.McpInvocationContext;
+        const responder = scope.thread;
+        if (input.action === "escalate") {
+          const escalation = decodeEscalation(input.answers);
+          if (responder === undefined || Option.isNone(escalation))
+            return yield* new OrchestratorMcpFailure({
+              code: "invalid_request",
+              message:
+                "The delegator must supply reason, options with impacts, recommendation and reference in answers.",
+            });
+          const result = yield* threads
+            .dispatch({
+              type: "runtime-request.escalate",
+              commandId: yield* newCommandId(),
+              threadId: projection.thread.id,
+              requestId,
+              responderThreadId: responder.threadId,
+              escalation: escalation.value,
+            })
+            .pipe(Effect.mapError(dispatchFailure));
+          return { sequence: result.sequence };
+        }
+        const answers = yield* required(input.answers, "answers");
         const common = {
           threadId: projection.thread.id,
           commandId: yield* newCommandId(),
@@ -376,9 +401,6 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
             new Set(item.questions.map((question) => question.id)),
           ),
         };
-        // The authenticated thread answers as itself; a client with no thread acts for the user.
-        const scope = yield* McpInvocationContext.McpInvocationContext;
-        const responder = scope.thread;
         // A linked environment's agent is neither the delegator nor the user.
         if (
           responder === undefined &&

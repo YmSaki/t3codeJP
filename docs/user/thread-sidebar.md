@@ -23,6 +23,15 @@ check the list before retrying. You can release an unused reservation. A recorde
 launch or a linked run whose end cannot be confirmed blocks the change. Mobile
 shows existing reservations.
 
+For a delegated task on the same environment, open **PM Board → Delegated tasks**
+to see the latest blocking question. The delegator can answer settled questions
+with a reason or ask you to decide. Open the task thread to answer directly,
+even while the delegator is checking. The first answer wins. The board shows
+who answered and when work has resumed. Tool approvals still need a separate
+decision. Open the remote thread to check questions from another environment.
+Live questions can still reach the delegator, but the board only tracks decisions
+for local tasks.
+
 ## Resize or hide the sidebar
 
 On web and desktop, drag the sidebar's right edge to resize it. Continue left past its minimum

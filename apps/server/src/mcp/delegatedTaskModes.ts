@@ -148,11 +148,18 @@ export const providerOptionDescriptors = (
   provider?.models.flatMap((model) => model.capabilities?.optionDescriptors ?? []) ?? [];
 
 /** The task as its child receives it, with the role the caller asked for. */
-export function taskPrompt(input: OrchestratorMcpDelegateTaskInput): string {
+export function taskPrompt(
+  input: OrchestratorMcpDelegateTaskInput,
+  options?: { readonly canAskDelegator: boolean },
+): string {
   // Providers run a native slash command only when the prompt starts with one.
-  return input.role === undefined ||
-    input.role === "general" ||
-    SLASH_COMMAND_PATTERN.test(input.task.trimStart())
-    ? input.task
-    : `Act as the ${input.role} sub-agent for this task.\n\n${input.task}`;
+  if (SLASH_COMMAND_PATTERN.test(input.task.trimStart())) return input.task;
+  const role =
+    input.role === undefined || input.role === "general"
+      ? ""
+      : `Act as the ${input.role} sub-agent for this task.\n\n`;
+  const guidance = options?.canAskDelegator
+    ? "If blocked on a decision, use t3_ask_delegator when available instead of ending with a question.\n\n"
+    : "";
+  return `${role}${guidance}${input.task}`;
 }

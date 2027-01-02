@@ -4,6 +4,7 @@ import * as DateTime from "effect/DateTime";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
+  announcedRun,
   nextThreadAnnouncement,
   offeredPromptSuggestion,
   type ThreadActivitySnapshot,
@@ -36,6 +37,21 @@ function speak(snapshots: ReadonlyArray<ThreadActivitySnapshot>) {
 }
 
 describe("nextThreadAnnouncement", () => {
+  it("holds Done for a pending decision and announces the escalation once", () => {
+    const quiet = announcedRun(
+      { runId: secondRun, status: "completed", startedAt: "2026-06-20T01:00:00Z" },
+      [],
+      true,
+    );
+    expect(
+      speak([
+        busy(),
+        idle(quiet?.runId ?? null, quiet?.status ?? null),
+        busy("input", secondRun, "completed"),
+        busy("input", secondRun, "completed"),
+      ]),
+    ).toEqual(["Needs your input"]);
+  });
   it("follows a turn from start to finish", () => {
     expect(
       speak([idle(firstRun, "completed"), busy(), busy(), idle(secondRun, "completed")]),

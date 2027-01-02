@@ -115,7 +115,7 @@ import {
   withLegacyUltracodeEffort,
 } from "@t3tools/shared/model";
 import { foldSearchText } from "@t3tools/shared/path";
-import { ACTIVE_RUN_STATUSES } from "@t3tools/contracts/orchestrationV2";
+import { ACTIVE_RUN_STATUSES, questionBlocksWork } from "@t3tools/contracts/orchestrationV2";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import { runRanAfter } from "@t3tools/shared/orchestrationV2ThreadError";
 import { replaceHiddenModel } from "@t3tools/shared/listedModels";
@@ -2780,7 +2780,7 @@ const make = Effect.gen(function* () {
             (request) =>
               request.kind === "user_input" &&
               request.status === "pending" &&
-              request.responseCapability.type === "live",
+              questionBlocksWork(request),
           )),
       pendingApproval:
         isTerminalTaskStatus(status) || task.completionDelivery?.state === "disposed"
@@ -3926,6 +3926,15 @@ const make = Effect.gen(function* () {
             ...(parent.thread.worktreePath === null ? yield* childRepositories() : {}),
           };
         }
+        const canAskDelegator =
+          providerAdapters.getMetadata === undefined
+            ? false
+            : yield* providerAdapters.getMetadata(target.modelSelection.instanceId).pipe(
+                Effect.map(
+                  ({ enabled, capabilities }) => enabled && capabilities.tools.supportsMcpTools,
+                ),
+                Effect.orElseSucceed(() => false),
+              );
         const parentNodeId = parentRun.rootNodeId;
         // The command commits the child's preparing run, which only this call
         // prepares, so a caller that goes away must not stop it in between.
@@ -3943,7 +3952,7 @@ const make = Effect.gen(function* () {
                 parentThreadId: scope.thread.threadId,
                 parentRunId: parentRun.id,
                 parentNodeId,
-                task: taskPrompt(input),
+                task: taskPrompt(input, { canAskDelegator }),
                 ...(title === undefined ? {} : { title }),
                 modelSelection: target.modelSelection,
                 runtimeMode,

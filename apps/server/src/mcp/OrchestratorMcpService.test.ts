@@ -1743,6 +1743,7 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
     "nested child completion",
     "child run completion",
     "child question",
+    "blocking child question",
     "child approval",
     "Node fetch's 300 s idle timeout",
   ] as const)("a task wait still returns on %s", (wake) =>
@@ -1753,10 +1754,11 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
       const childRunId = RunId.make("run:mcp-wait-child");
       const childRootId = NodeId.make("node:mcp-wait-child-root");
       const eventThreadId = wake === "parent completion" ? parentThreadId : childThreadId;
+      const isQuestion = wake === "child question" || wake === "blocking child question";
       const eventType =
         wake === "child run completion"
           ? "run.updated"
-          : wake === "child question" || wake === "child approval"
+          : isQuestion || wake === "child approval"
             ? "runtime-request.updated"
             : "subagent.updated";
       const terminal = wake.endsWith("completion");
@@ -1787,12 +1789,16 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
         makeRuntimeRequest({
           id: RuntimeRequestId.make("request:mcp-wait-answer"),
           nodeId: childRootId,
-          kind: wake === "child question" ? "user_input" : "command",
+          kind: isQuestion ? "user_input" : "command",
+          ...(wake === "blocking child question" ? { blocking: true as const } : {}),
           status: "pending",
-          responseCapability: {
-            type: "live",
-            providerSessionId: ProviderSessionId.make("provider-session:mcp-wait"),
-          },
+          responseCapability:
+            wake === "blocking child question"
+              ? { type: "message" }
+              : {
+                  type: "live",
+                  providerSessionId: ProviderSessionId.make("provider-session:mcp-wait"),
+                },
           createdAt: DateTime.makeUnsafe(0),
         });
       const child = () =>
@@ -1862,6 +1868,7 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
                       }),
                 );
         yield* Queue.offer(events, wakeEvent);
+        if (wake === "blocking child question") yield* TestClock.adjust(Duration.minutes(5));
         const result = yield* Fiber.join(waiting);
         assert.isFalse(result.waitTimedOut);
         if (terminal) {
@@ -1869,7 +1876,7 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
           if (wake === "parent completion") assert.equal(result.summary, "done");
         } else {
           assert.equal(result.status, "running");
-          if (wake === "child question") assert.isTrue(result.hasPendingQuestion);
+          if (isQuestion) assert.isTrue(result.hasPendingQuestion);
           else {
             assert.deepEqual(result.pendingApproval, {
               requestId: "request:mcp-wait-answer",
@@ -4993,9 +5000,24 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
   });
 
   describe("taskPrompt", () => {
+    it("preserves a remote task without advertising a local-only tool", () => {
+      assert.equal(
+        taskPrompt({ task: "Review the plan", role: "research" }),
+        "Act as the research sub-agent for this task.\n\nReview the plan",
+      );
+      assert.equal(taskPrompt({ task: "Review the plan" }), "Review the plan");
+    });
+    it("only suggests the tool on a local child with MCP support", () => {
+      const input = { task: "Review the plan" };
+      assert.equal(taskPrompt(input, { canAskDelegator: false }), input.task);
+      assert.include(taskPrompt(input, { canAskDelegator: true }), "t3_ask_delegator");
+    });
     // Providers run a prompt as a native slash command only when it starts with one.
     it("keeps a leading slash command first when the task has a role", () => {
-      const prompt = taskPrompt({ task: "/echo-probe alpha", role: "research" });
+      const prompt = taskPrompt(
+        { task: "/echo-probe alpha", role: "research" },
+        { canAskDelegator: true },
+      );
       assert.isTrue(prompt.startsWith("/echo-probe alpha"), JSON.stringify(prompt));
     });
   });

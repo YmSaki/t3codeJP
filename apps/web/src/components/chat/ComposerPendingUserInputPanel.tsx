@@ -17,6 +17,7 @@ import { BackgroundThreadContext } from "./backgroundThread";
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { type PendingUserInput } from "../../session-logic";
 import type { PendingUserInputDraftAnswer } from "@t3tools/client-runtime/state/pending-user-input";
+import { DecisionDetails } from "../pm/DelegatedDecision";
 import { derivePendingUserInputProgress } from "../../pendingUserInput";
 import { CheckboxMark } from "../ui/checkbox";
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "../ui/collapsible";
@@ -334,6 +335,7 @@ const ComposerPendingUserInputCard = memo(function ComposerPendingUserInputCard(
                   lineBreaks
                   className={cn("pt-0.5 text-foreground/85", questionTextAlign)}
                 />
+                <DecisionDetails details={prompt.escalation} />
               </ComposerBanner.Body>
             </ComposerBanner.Scroll>
           </div>

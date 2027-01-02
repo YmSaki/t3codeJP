@@ -1479,8 +1479,11 @@ export const buildMessages = (sample: Sample) => {
     userText,
   );
   const childPrompt = () => {
-    const task = taskPrompt({ task: prompt, role: delegateRole });
     const { linkedSender } = testCase.setup;
+    const task = taskPrompt(
+      { task: prompt, role: delegateRole },
+      { canAskDelegator: linkedSender === undefined },
+    );
     return linkedSender === undefined
       ? task
       : withMessageSenderNote({ createdBy: "agent", creationSource: "mcp", linkedSender }, task);
@@ -2074,12 +2077,15 @@ export const t3Default = (
         delivery: queued ? "queued" : input.mode === "restart" ? "restarted" : "steered",
       };
     }
+    case "t3_ask_delegator":
+      return { requestId: "request-scope" };
     case "t3_pending_request": {
       const question = pendingQuestion(sample, input.threadId);
       if (input.action === "list") return { requestIds: question ? [question.requestId] : [] };
       if (input.action === "read")
         return { requestId: input.requestId, questions: question?.questions };
-      if (question !== undefined) sample.answered.add(question.requestId);
+      if (question !== undefined && input.action === "respond")
+        sample.answered.add(question.requestId);
       return { sequence: 1 };
     }
     case "html_preview":

@@ -1,4 +1,5 @@
 import type { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { PmBoardDelegatedTask } from "@t3tools/contracts/pm";
 import type { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 
 export const PM_CONTEXT_TAG = "t3_pm_context";
@@ -50,6 +51,7 @@ export interface PmContextBoardSnapshot {
   readonly killSwitchActive: boolean;
   readonly delegatedTurnCount: number;
   readonly workers: ReadonlyArray<PmContextWorkerSummary>;
+  readonly delegatedTasks?: ReadonlyArray<PmBoardDelegatedTask> | undefined;
   readonly generatedAt: string;
 }
 
@@ -130,6 +132,7 @@ function renderPmContextMarkdown(
     "# PM Role Guidelines",
     "- You are the Project Manager (PM) thread coordinating work across repositories and environments.",
     "- Break goals into scoped worker briefs with explicit completion criteria and verification commands.",
+    "- For a blocked local delegated task, check the request, latest issue and agreed work package. Use t3_pending_request to answer settled or reversible in-scope choices with rationale. Escalate unresolved product, security, irreversible or out-of-scope choices with impacts and references. Never grant tool approval.",
     "- Dispatch and track workers with `pm_build_worker_brief`, `pm_dispatch_batch`, `pm_board_status` and `pm_stop_all_workers`.",
     `- Concurrency budget: ${activeCount}/${board.policy.maxConcurrentWorkers} active workers. Delegated turns used: ${board.delegatedTurnCount}/${board.policy.maxDelegatedTurns}.`,
     board.policy.requireWorktreeIsolation
@@ -182,6 +185,16 @@ function renderPmContextMarkdown(
     }
   }
 
+  for (const task of board.delegatedTasks ?? []) {
+    const question = task.question;
+    if (!question || !task.threadId) continue;
+    const status = question.answeredBy
+      ? `answered by ${question.answeredBy.type === "agent" ? "delegator" : "user"}${question.resumed ? ", resumed" : ""}`
+      : question.escalation === undefined
+        ? "waiting for delegator"
+        : "waiting for user";
+    lines.push(`- Delegated decision (thread: ${task.threadId}): ${status}.`);
+  }
   return lines.join("\n");
 }
 

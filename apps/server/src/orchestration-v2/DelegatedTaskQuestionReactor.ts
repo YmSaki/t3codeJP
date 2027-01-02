@@ -2,10 +2,11 @@ import {
   CommandId,
   MessageId,
   type RunId,
-  type RuntimeRequestId,
+  RuntimeRequestId,
   type ThreadId,
 } from "@t3tools/contracts/baseSchemas";
 import {
+  isUnfinishedRunStatus,
   questionBlocksWork,
   type OrchestrationV2DomainEvent,
   type OrchestrationV2RuntimeRequest,
@@ -24,6 +25,7 @@ import * as Stream from "effect/Stream";
 import { reportLabel } from "@t3tools/provider-core/server/notification";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
 
+import * as PmStore from "../pm/PmStore.ts";
 import { forkParked } from "../serverActivation.ts";
 import * as EventSink from "./EventSink.ts";
 import * as Orchestrator from "./Orchestrator.ts";
@@ -55,23 +57,53 @@ const make = Effect.gen(function* () {
   const projections = yield* ProjectionStore.ProjectionStoreV2;
   const eventSink = yield* EventSink.EventSinkV2;
   const resolutionRetries = yield* FiberSet.make();
+  const pm = yield* Effect.serviceOption(PmStore.PmStore);
+  const escalate = Effect.fn("DelegatedTaskQuestionReactor.escalate")(function* (
+    parent: ThreadId,
+    child: ThreadId,
+    requestId: RuntimeRequestId,
+  ) {
+    yield* engine.dispatch({
+      type: "runtime-request.escalate",
+      threadId: child,
+      requestId,
+      responderThreadId: parent,
+      commandId: CommandId.make(`server:undecided:${child}:${requestId}`),
+      escalation: null,
+    });
+  });
 
   const wakeParent = Effect.fnUntraced(function* (
     task: OrchestrationV2Subagent,
     request: OrchestrationV2RuntimeRequest,
   ) {
-    if (task.childThreadId === null) return;
+    if (task.childThreadId === null || request.escalation !== undefined) return;
+    if (request.blocking) {
+      const parent = yield* projections.getThreadShell(task.threadId);
+      if (
+        !parent ||
+        parent.latestRunStopRequested ||
+        parent.status === "interrupted" ||
+        (pm._tag === "Some" &&
+          ((yield* pm.value.getGlobalKillSwitch) ||
+            (yield* pm.value.getConfig(task.threadId))?.killSwitchActive))
+      )
+        return yield* escalate(task.threadId, task.childThreadId, request.id);
+    }
     const key = `${task.threadId}:${request.id}`;
     const label = reportLabel(task.title?.trim() || task.prompt);
     const situation = questionBlocksWork(request)
       ? `Delegated task ${task.id} is blocked on a question and cannot continue until it is answered.`
       : `Delegated task ${task.id} asked a question and is still working.`;
+    const instructions = request.blocking
+      ? "Check the original task, latest issue and agreed work package. For settled requirements or reversible choices within scope, respond with answers and cite the basis in rationale. For unsettled product behavior, security, irreversible or out-of-scope choices use action escalate with answers containing reason, options and their impacts (options), recommendation and reference. The user answers the child directly. Never approve a tool."
+      : "Respond when the answer follows from the task or the user's instructions; otherwise ask the user first.";
     yield* engine.dispatch({
       type: "message.dispatch",
       commandId: CommandId.make(`server:delegated-task-question:${key}`),
       threadId: task.threadId,
       messageId: MessageId.make(`message:delegated-task-question:${key}`),
-      text: `${situation} Read it with t3_pending_request action read, threadId ${task.childThreadId}, and requestId ${request.id}. Answer it with action respond when the answer follows from the task or the user's instructions; otherwise ask the user, then answer it. If it is no longer pending, it was answered or dismissed.`,
+      text: `${situation} Read it with t3_pending_request action read, threadId ${task.childThreadId}, and requestId ${request.id}. ${instructions} If it is no longer pending, it was answered or dismissed.`,
       notification: {
         source: { kind: "delegated_task", taskIds: [task.id], childThreadId: task.childThreadId },
         outcome: "updated",
@@ -146,6 +178,10 @@ const make = Effect.gen(function* () {
       yield* cancelQueuedWakes(parentThreadId, [requestId]);
       return;
     }
+    if (request.escalation !== undefined) {
+      yield* cancelQueuedWakes(parentThreadId, [requestId]);
+      return;
+    }
     const {
       runs: [askingRun],
     } = yield* projections.getThreadRecords(child.id, ["runs"], {
@@ -163,11 +199,13 @@ const make = Effect.gen(function* () {
       runStatuses: ["preparing", "starting", "running"],
     });
     const task = parent.subagents.find((candidate) => candidate.origin === "app_owned");
+    if (task === undefined) return;
     if (
-      task === undefined ||
       parent.thread.archivedAt !== null ||
-      parent.thread.deletedAt !== null
+      parent.thread.deletedAt !== null ||
+      (request.blocking && task.completionDelivery?.state === "disposed")
     ) {
+      if (request.blocking) yield* escalate(parentThreadId, child.id, request.id);
       return;
     }
     if (isQuietFollowup(task, child)) {
@@ -179,7 +217,10 @@ const make = Effect.gen(function* () {
         messageRoles: ["user"],
         messageRunIds: delegatedTaskRuns(controls, task.id).map(({ id }) => id),
       });
-      if (!parentJoinedFollowup(messages, parentThreadId)) return;
+      if (!parentJoinedFollowup(messages, parentThreadId)) {
+        if (request.blocking) yield* escalate(parentThreadId, child.id, request.id);
+        return;
+      }
     }
     // A blocking delegate_task wait delivers the question itself.
     if (
@@ -193,6 +234,25 @@ const make = Effect.gen(function* () {
     ) {
       return;
     }
+    if (runId === undefined && request.blocking) {
+      // A restart can miss the end of a wake already delivered before shutdown.
+      const messageId = MessageId.make(
+        `message:delegated-task-question:${parentThreadId}:${request.id}`,
+      );
+      const { messages } = yield* projections.getThreadRecords(parentThreadId, ["messages"], {
+        messageIds: [messageId],
+      });
+      const wakeId = messages[0]?.runId;
+      if (wakeId) {
+        const { runs } = yield* projections.getThreadRecords(parentThreadId, ["runs"], {
+          runIds: [wakeId],
+        });
+        const wake = runs[0];
+        if (wake && !isUnfinishedRunStatus(wake.status))
+          yield* escalate(parentThreadId, child.id, request.id);
+        return;
+      }
+    }
     yield* wakeParent(task, request);
   });
 
@@ -200,7 +260,42 @@ const make = Effect.gen(function* () {
   const handle: DelegatedTaskQuestionReactor["Service"]["handle"] = Effect.fnUntraced(
     function* (event) {
       if (event.type === "run.updated") {
-        if (!["completed", "failed", "waiting"].includes(event.payload.status)) return;
+        const prefix = `message:delegated-task-question:${event.threadId}:`;
+        if (!isUnfinishedRunStatus(event.payload.status)) {
+          const { messages } = yield* projections.getThreadRecords(event.threadId, ["messages"], {
+            messageRunIds: [event.payload.id],
+            delegatedQuestionsOnly: true,
+          });
+          for (const message of messages) {
+            const source = message.notification?.source;
+            if (
+              !message.id.startsWith(prefix) ||
+              source?.kind !== "delegated_task" ||
+              !source.childThreadId
+            )
+              continue;
+            const id = RuntimeRequestId.make(message.id.slice(prefix.length));
+            const child = source.childThreadId;
+            yield* projections.getRuntimeRequest(child, id).pipe(
+              Effect.flatMap((request) =>
+                request?.blocking &&
+                request.status === "pending" &&
+                request.escalation === undefined
+                  ? escalate(event.threadId, child, id)
+                  : Effect.void,
+              ),
+              Effect.catchCause((cause) =>
+                Effect.logWarning("Escalating an unanswered delegated question failed", {
+                  threadId: child,
+                  requestId: id,
+                  cause,
+                }),
+              ),
+            );
+          }
+        }
+        const stopped = ["interrupted", "cancelled", "rolled_back"].includes(event.payload.status);
+        if (!stopped && !["completed", "failed", "waiting"].includes(event.payload.status)) return;
         const parent = yield* projections.getThreadRecords(event.threadId, ["subagents"], {
           subagentRunIds: [event.payload.id],
           subagentStatuses: ["idle", "pending", "running", "waiting"],
@@ -209,8 +304,8 @@ const make = Effect.gen(function* () {
         for (const task of parent.subagents) {
           if (
             task.origin !== "app_owned" ||
-            task.completionWake !== "settled_only" ||
-            task.completionDelivery?.state === "disposed" ||
+            (task.completionWake !== "settled_only" && task.completionWake !== "always") ||
+            (!stopped && task.completionDelivery?.state === "disposed") ||
             task.childThreadId === null
           ) {
             continue;
@@ -227,11 +322,19 @@ const make = Effect.gen(function* () {
             if (
               request.kind !== "user_input" ||
               request.status !== "pending" ||
-              !questionBlocksWork(request)
+              !questionBlocksWork(request) ||
+              request.escalation !== undefined ||
+              ((stopped || task.completionWake === "always") && !request.blocking)
             ) {
               continue;
             }
-            yield* wakeParent(task, request).pipe(
+            // Returning a question from delegate_task(wait) also upgrades its wake policy.
+            const wake = stopped
+              ? escalate(event.threadId, task.childThreadId, request.id)
+              : task.completionWake === "always"
+                ? deliverQuestion(task.childThreadId, request.id, undefined)
+                : wakeParent(task, request);
+            yield* wake.pipe(
               Effect.catchCause((cause) =>
                 Effect.logWarning("catching up a delegated task question failed", {
                   taskId: task.id,

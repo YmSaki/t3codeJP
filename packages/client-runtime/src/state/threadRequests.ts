@@ -344,6 +344,8 @@ export interface ThreadUserInputQuestion extends Omit<
 }
 
 export interface ThreadPendingUserInput {
+  readonly awaitingDelegator?: true;
+  readonly escalation?: OrchestrationV2RuntimeRequest["escalation"];
   readonly requestId: RuntimeRequestId;
   readonly createdAt: string;
   readonly questions: ReadonlyArray<ThreadUserInputQuestion>;
@@ -544,6 +546,13 @@ export function makeThreadRequestsResolvedAnnouncer(
   };
 }
 
+const decisionPriority = (input: ThreadPendingUserInput) =>
+  input.awaitingDelegator ? 2 : input.escalation !== undefined ? 0 : 1;
+
+export function comparePendingUserInputs(a: ThreadPendingUserInput, b: ThreadPendingUserInput) {
+  return decisionPriority(a) - decisionPriority(b) || a.createdAt.localeCompare(b.createdAt);
+}
+
 export function derivePendingThreadRequests(
   projection: Pick<ThreadStructure, "runtimeRequests" | "turnItems">,
 ): PendingThreadRequests {
@@ -567,6 +576,10 @@ export function derivePendingThreadRequests(
           multiSelect: question.multiSelect ?? false,
         })),
         responseCapability,
+        ...(request.blocking && request.escalation === undefined
+          ? { awaitingDelegator: true as const }
+          : {}),
+        ...(request.escalation === undefined ? {} : { escalation: request.escalation }),
         dismissible: item.responseMode === "message" || responseCapability === "message",
         ...(item.responseMode === "message" || responseCapability === "message"
           ? { responseMode: "message" as const }
@@ -600,6 +613,7 @@ export function derivePendingThreadRequests(
     });
   }
 
+  userInputs.sort(comparePendingUserInputs);
   return { approvals, userInputs };
 }
 

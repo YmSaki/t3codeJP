@@ -307,6 +307,24 @@ const projection: OrchestrationV2ThreadProjection = {
 };
 
 describe("pending v2 questions", () => {
+  it("keeps a user-facing card ahead of a silent delegator check", () => {
+    const id = RuntimeRequestId.make("delegated");
+    const request = { ...projection.runtimeRequests[0]!, id, blocking: true as const };
+    const item = projection.turnItems[0]!;
+    if (item.type !== "user_input_request") throw new Error("Expected question");
+    const pending = derivePendingThreadRequests({
+      runtimeRequests: [request, ...projection.runtimeRequests],
+      turnItems: [{ ...item, requestId: id }, item],
+    });
+    expect(pending.userInputs.map((q) => q.requestId)).toEqual([requestId, id]);
+    expect(pending.userInputs[1]?.awaitingDelegator).toBe(true);
+    const escalated = derivePendingThreadRequests({
+      runtimeRequests: [{ ...request, escalation: null }],
+      turnItems: [{ ...item, requestId: id }],
+    });
+    expect(escalated.userInputs[0]?.awaitingDelegator).toBeUndefined();
+    expect(escalated.userInputs[0]?.requestId).toBe(id);
+  });
   it("keeps message responses available after the originating runtime exits", () => {
     expect(projection.providerSessions).toEqual([]);
     expect(derivePendingThreadRequests(projection).userInputs).toEqual([
