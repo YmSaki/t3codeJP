@@ -6261,6 +6261,7 @@
   "8f902cf4bcc79908": "Arbetet återupptogs",
   "3c4e0973427d8b54": "Väntar på uppdragsgivaren",
   "e9eea24eb6999f18": "Öppna fjärrtråden för frågor. PM-beslut spåras bara lokalt.",
+  "8771b43a86d6aaa0": "Fjärrstopp ej bekräftat",
   "0ced932c4cb4e668": ["Välj miljö, ", ["label"], ", offline"],
   "bfb9a8421ee70d25": ["Välj miljö, ", ["label"], ", ansluten"],
   "df5fdc7a4d8c2be3": ["på ", { "i": 1, "v": "v" }],

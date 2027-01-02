@@ -188,11 +188,11 @@ export function PmControlPanel(props: PmControlPanelProps) {
       const stoppedTasks = stoppedDelegatedTaskCount(result.value, delegations !== null);
       toastManager.add({
         type: "warning",
-        title: gt`PM workers stopped`,
+        title: gt`Stop requested`,
         description:
           stoppedTasks === null
-            ? gt`Stopped ${{ count: result.value.stoppedWorkerThreadIds.length }} active workers and activated the kill switch.`
-            : gt`Stopped ${{ workers: result.value.stoppedWorkerThreadIds.length }} active workers and ${{ tasks: stoppedTasks }} delegated tasks, and activated the kill switch.`,
+            ? gt`Requested a stop for ${{ count: result.value.stoppedWorkerThreadIds.length }} active workers and activated the kill switch.`
+            : gt`Requested a stop for ${{ workers: result.value.stoppedWorkerThreadIds.length }} active workers and ${{ tasks: stoppedTasks }} delegated tasks, and activated the kill switch.`,
       });
     }
   };
@@ -594,7 +594,11 @@ export function PmControlPanel(props: PmControlPanelProps) {
                                   {worker.title}
                                 </span>
                                 <Badge variant={STATUS_BADGE_VARIANT[worker.status]} size="sm">
-                                  {statusLabel(worker.status, gt)}
+                                  {worker.stopPending
+                                    ? gt`Remote stop unconfirmed`
+                                    : worker.preparing
+                                      ? gt`Preparing`
+                                      : statusLabel(worker.status, gt)}
                                 </Badge>
                               </div>
                               <div className="mt-1 flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
@@ -675,7 +679,11 @@ export function PmControlPanel(props: PmControlPanelProps) {
                             {task.title ?? threadId ?? task.taskId}
                           </span>
                           <Badge variant={TASK_STATUS_BADGE_VARIANT[task.status]} size="sm">
-                            {taskStatusLabel(task.status, gt)}
+                            {task.stopPending
+                              ? gt`Remote stop unconfirmed`
+                              : task.preparing
+                                ? gt`Preparing`
+                                : taskStatusLabel(task.status, gt)}
                           </Badge>
                           {task.label !== null ? (
                             <Badge variant="outline" size="sm">

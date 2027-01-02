@@ -6519,6 +6519,7 @@
   "8f902cf4bcc79908": "Travail repris",
   "3c4e0973427d8b54": "En attente du délégant",
   "e9eea24eb6999f18": "Consultez les questions dans le fil distant. Le suivi des décisions du PM est uniquement local.",
+  "8771b43a86d6aaa0": "Arrêt distant non confirmé",
   "0ced932c4cb4e668": ["Choisir l’environnement, ", ["label"], ", hors ligne"],
   "bfb9a8421ee70d25": ["Choisir l’environnement, ", ["label"], ", connecté"],
   "df5fdc7a4d8c2be3": ["sur ", { "i": 1, "v": "v" }],

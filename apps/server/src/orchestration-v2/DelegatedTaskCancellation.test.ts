@@ -218,6 +218,23 @@ it.effect(
         occurredAt: now,
         payload: { ...queuedRun, status: "queued" },
       });
+      const preparing = (yield* orchestrator.getThreadProjection(runningChild)).runs[0]!;
+      const projectRun = (status: "preparing" | typeof preparing.status) =>
+        projections.apply({
+          id: EventId.make(`event:board-stop:${status}`),
+          type: "run.updated",
+          threadId: runningChild,
+          runId: preparing.id,
+          occurredAt: now,
+          payload: { ...preparing, status },
+        });
+      yield* projectRun("preparing");
+      const starting = yield* threads.listDirectAppOwnedTasks(parentThreadId, {
+        finishedLimit: 0,
+        excludedLocalThreadIds: [runningChild, queuedChild],
+      });
+      assert.deepEqual(starting.preparingThreadIds, [runningChild]);
+      yield* projectRun(preparing.status);
       const tasks = (yield* orchestrator.getThreadProjection(parentThreadId)).subagents;
       const byChild = (threadId: ThreadId) =>
         tasks.find((task) => task.childThreadId === threadId)!;
@@ -354,6 +371,39 @@ it.effect(
         (task) => task.id === remoteTask.id,
       );
       assert.equal(remoteAfter?.status, "interrupted");
+      const waiting = yield* threads.listDirectAppOwnedTasks(parentThreadId, { finishedLimit: 0 });
+      assert.deepEqual(
+        waiting.tasks.filter((row) => row.stopPending).map((row) => row.id),
+        [remoteTask.id],
+      );
+      const remote = remoteTask.remoteChild!;
+      const workerTarget = { threadId: remote.threadId, environmentId: remote.environmentId };
+      const workerStatus = () =>
+        threads.listDirectAppOwnedTasks(parentThreadId, {
+          finishedLimit: 0,
+          excludedRemoteTargets: [
+            workerTarget,
+            { ...workerTarget, environmentId: EnvironmentId.make("other") },
+          ],
+        });
+      const reported = (stoppedThere: boolean) =>
+        projections.apply({
+          id: EventId.make(`event:board-stop:remote:${stoppedThere}`),
+          type: "subagent.updated",
+          threadId: parentThreadId,
+          runId: parentRun.id,
+          occurredAt: now,
+          payload: {
+            ...remoteAfter!,
+            id: NodeId.make("node:board-stop:finished-worker"),
+            remoteChild: { ...remote, stoppedThere },
+          },
+        });
+      assert.deepEqual((yield* workerStatus()).pendingWorkerStops ?? [], []);
+      yield* reported(false);
+      assert.deepEqual((yield* workerStatus()).pendingWorkerStops, [workerTarget]);
+      yield* reported(true);
+      assert.deepEqual((yield* workerStatus()).pendingWorkerStops ?? [], []);
       assert.equal(remoteAfter?.completionDelivery?.state, "disposed");
       assert.deepEqual((yield* threadState(runningChild)).runs, ["interrupted"]);
       // Stop held the queued turn; cancelling the task then removed it.

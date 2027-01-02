@@ -395,8 +395,8 @@ export const make = Effect.fn("PmService.make")(function* (serviceOptions?: PmSe
     if (lister === undefined || hereEnvironmentId === undefined) {
       return yield* delegationsNotConfigured();
     }
-    const { tasks, total } = yield* lister(pmThreadId, workers, includeQuestions);
-    return boardDelegatedTasks({ tasks, total, hereEnvironmentId, workers });
+    const listed = yield* lister(pmThreadId, workers, includeQuestions);
+    return boardDelegatedTasks({ ...listed, hereEnvironmentId, workers });
   });
 
   const getBoardSnapshot: PmService["Service"]["getBoardSnapshot"] = Effect.fn(
@@ -428,7 +428,10 @@ export const make = Effect.fn("PmService.make")(function* (serviceOptions?: PmSe
       policy: config.policy,
       killSwitchActive: globalKillSwitch || config.killSwitchActive,
       delegatedTurnCount: config.delegatedTurnCount,
-      workers: workerRecords.map(toBoardWorkerSummary),
+      workers: workerRecords.map((record) => ({
+        ...toBoardWorkerSummary(record),
+        ...delegated?.workerActivity(record),
+      })),
       pendingQuestions,
       generatedAt,
       ...(delegated === undefined

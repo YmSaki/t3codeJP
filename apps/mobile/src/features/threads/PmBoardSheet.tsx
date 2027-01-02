@@ -333,7 +333,13 @@ export function PmBoardSheet({
                         icon="text.bubble"
                         label={worker.title}
                         description={worker.lastMessagePreview ?? undefined}
-                        detail={m(STATUS_LABELS[worker.status])}
+                        detail={
+                          worker.stopPending
+                            ? gt`Remote stop unconfirmed`
+                            : worker.preparing
+                              ? gt`Preparing`
+                              : m(STATUS_LABELS[worker.status])
+                        }
                         disabled={!canOpen || routeTo(worker.environmentId) === "unavailable"}
                         onPress={() => openThread(worker)}
                       />
@@ -362,7 +368,13 @@ export function PmBoardSheet({
                           icon="arrow.triangle.branch"
                           label={task.title ?? threadId ?? task.taskId}
                           description={task.label ?? undefined}
-                          detail={m(TASK_STATUS_LABELS[task.status])}
+                          detail={
+                            task.stopPending
+                              ? gt`Remote stop unconfirmed`
+                              : task.preparing
+                                ? gt`Preparing`
+                                : m(TASK_STATUS_LABELS[task.status])
+                          }
                           disabled={
                             !canOpen ||
                             threadId === null ||
