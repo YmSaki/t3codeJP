@@ -192,13 +192,13 @@ maintainer's final release operation after review.
 See [Install T3CodeJP](../user/install.md) for the user-facing downloads and
 supported platforms. Release builds use these distribution paths:
 
-| Surface            | Targets                                             | Distribution boundary                                                                      |
-| ------------------ | --------------------------------------------------- | ------------------------------------------------------------------------------------------ |
-| Desktop            | macOS arm64/x64, Linux arm64/x64, Windows arm64/x64 | Fork GitHub Release, with platform update metadata for Stable and Nightly                  |
-| Standalone server  | macOS arm64, Linux arm64/x64, Windows arm64/x64     | CLI archives and `SHA256SUMS` in the same fork release; no npm publication                 |
-| Bundled web client | Every server archive and desktop build              | Ships with that server's version                                                           |
-| Hosted web client  | Stable and Nightly                                  | Requires fork-owned domains and authentication configuration before deployment             |
-| Mobile             | iOS and Android                                     | Requires separate fork app identifiers, signing, store/EAS projects, and OTA configuration |
+| Surface            | Targets                                             | Distribution boundary                                                                        |
+| ------------------ | --------------------------------------------------- | -------------------------------------------------------------------------------------------- |
+| Desktop            | macOS arm64/x64, Linux arm64/x64, Windows arm64/x64 | Fork GitHub Release, with platform update metadata for Stable and Nightly                    |
+| Standalone server  | macOS arm64, Linux arm64/x64, Windows arm64/x64     | CLI archives and `SHA256SUMS` in the same fork release; no npm publication                   |
+| Bundled web client | Every server archive and desktop build              | Ships with that server's version                                                             |
+| Hosted web client  | Stable and Nightly                                  | [Fork domains and deployment](#fork-hosted-web) with optional Connect                        |
+| Mobile             | iOS and Android                                     | [Fork build profiles](#fork-mobile-builds-and-updates) with separate identifiers and signing |
 
 There is no macOS x64 CLI archive; this matches upstream's Node single-executable
 restriction. A Windows build must pin the Linux CLI archive of the same version and
@@ -212,6 +212,8 @@ configuration prerequisites, not services inherited from the official app. Do no
 `.env.example` as production credentials. An unconfigured fork build must leave Connect
 disabled; enabling it requires an explicit fork Clerk and relay configuration. Client
 tracing is optional and must not require Axiom credentials while disabled.
+
+### Fork hosted Web
 
 Set these three GitHub Actions repository variables for the fork's hosted Web, Desktop, and CLI builds:
 
@@ -248,8 +250,10 @@ domain and router. Nightly updates its own domain.
 
 ### Fork mobile builds and updates
 
-Use the `fork-android` EAS profile for a signed APK and the `fork-ios` profile
-for TestFlight. These builds use `io.github.ymsaki.t3codejp` and the
+The [fork profiles](../../apps/mobile/eas.json) prepare a signed APK
+(`fork-android`) and a TestFlight build (`fork-ios`). Check [distribution
+status](https://github.com/YmSaki/t3codeJP/issues/50) before directing users to
+either channel. These builds use `io.github.ymsaki.t3codejp` and the
 `t3codejp` URL scheme. The upstream app can stay installed alongside the fork.
 Keep the fork's Android signing key for later APK updates.
 
@@ -322,12 +326,31 @@ check that the older runtime's service preflight refuses the upgraded database
 and accepts the restored backup. Check a failed download separately, while the
 previous service is still running.
 
-Hosted web recovery should redeploy the last build that passed the server
-compatibility checks. Try a fresh tab against the restored deployment. For
-mobile, verify that the bundled web client remains usable while a compatible
-native build is prepared. Track production recovery for these paths with the
-[hosted web deployment](https://github.com/YmSaki/t3codeJP/issues/49) and
-[mobile distribution](https://github.com/YmSaki/t3codeJP/issues/50).
+### Recover a client deployment
+
+Keep the server running if only a client update failed. Give affected users
+the [bundled web instructions](../user/remote-access.md#open-t3-code-in-a-browser).
+Check a saved thread there first to distinguish a client failure from a host
+or [Connect outage](./connect-setup.md#move-or-recover-a-connect-host).
+
+- **Hosted web.** Record the last working tag for each channel and its deployment
+  settings. Verify the intended fork domains and sign-in configuration before
+  you [redeploy](#fork-hosted-web) the last working tag for the affected channel.
+  The workflow rebuilds that revision with the current settings.
+  [Domain assignments](../../.github/scripts/deploy-fork-web.sh)
+  happen one at a time. Check both the Stable domain and router after a Stable
+  failure, or the Nightly domain after a Nightly failure. In a fresh browser
+  session, open the router, select the affected channel, reconnect, and open
+  a shared thread link. If configured, check Connect sign-in and device approval
+  and verify that provider sign-in returns to the fork.
+- **Mobile.** Record the installed build, OS, fork project, update channel and
+  native fingerprint. For a JavaScript regression, use the [fork update
+  procedure](#fork-mobile-builds-and-updates) with the last working JavaScript
+  for that fingerprint. For a native change or incompatible fingerprint, build
+  a replacement from the working revision with the same app ID and signing
+  identity. Distribute it through the original fork channel. Test the update
+  over the affected build and confirm that the saved connection, thread and
+  thread link still work. Check that the upstream app, if present, is unchanged.
 
 ## T3 Connect relay deployment
 
