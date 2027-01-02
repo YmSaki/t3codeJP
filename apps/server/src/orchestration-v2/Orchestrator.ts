@@ -1877,6 +1877,17 @@ function runForSourcePoint(
 
 export const DELEGATED_CHILD_RUN_WINDOW = 20;
 
+export function canSteerQuestionAnswer(
+  blocking: boolean | undefined,
+  session: {
+    readonly supportsActiveSteering: boolean;
+    readonly reportsSteerAcceptance: boolean | undefined;
+  },
+) {
+  // A provider without receipts can mark a steer complete before reading it.
+  return session.supportsActiveSteering && (!blocking || session.reportsSteerAcceptance === true);
+}
+
 type DelegatedChildControls = ProjectionRecords<
   "runs" | "messages" | "subagents" | "providerThreads" | "turnItems" | "runtimeRequests"
 > & {
@@ -15127,7 +15138,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             );
           if (
             Option.isSome(activeSession) &&
-            activeSession.value.providerSession.capabilities.turns.supportsActiveSteering
+            canSteerQuestionAnswer(runtimeRequest.blocking, {
+              supportsActiveSteering:
+                activeSession.value.providerSession.capabilities.turns.supportsActiveSteering,
+              reportsSteerAcceptance: activeSession.value.reportsSteerAcceptance,
+            })
           ) {
             dispatchMode = { type: "steer_active", targetRunId: activeRun.id };
           }

@@ -290,7 +290,8 @@ const make = Effect.gen(function* () {
             );
           }
         }
-        if (!["completed", "failed", "waiting"].includes(event.payload.status)) return;
+        const stopped = ["interrupted", "cancelled", "rolled_back"].includes(event.payload.status);
+        if (!stopped && !["completed", "failed", "waiting"].includes(event.payload.status)) return;
         const parent = yield* projections.getThreadRecords(event.threadId, ["subagents"], {
           subagentRunIds: [event.payload.id],
           subagentStatuses: ["idle", "pending", "running", "waiting"],
@@ -318,13 +319,15 @@ const make = Effect.gen(function* () {
               request.kind !== "user_input" ||
               request.status !== "pending" ||
               !questionBlocksWork(request) ||
-              (task.completionWake === "always" && !request.blocking)
+              request.escalation !== undefined ||
+              ((stopped || task.completionWake === "always") && !request.blocking)
             ) {
               continue;
             }
             // Returning a question from delegate_task(wait) also upgrades its wake policy.
-            const wake =
-              task.completionWake === "always"
+            const wake = stopped
+              ? escalate(event.threadId, task.childThreadId, request.id)
+              : task.completionWake === "always"
                 ? deliverQuestion(task.childThreadId, request.id, undefined)
                 : wakeParent(task, request);
             yield* wake.pipe(

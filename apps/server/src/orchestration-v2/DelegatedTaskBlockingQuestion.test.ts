@@ -475,6 +475,21 @@ it.layer(layerTest)("delegated task blocking questions", (it) => {
       }),
   );
 
+  it("queues a blocking answer for a steering session without receipts, such as Pi", () => {
+    const pi = { supportsActiveSteering: true, reportsSteerAcceptance: undefined };
+    assert.isFalse(Orchestrator.canSteerQuestionAnswer(true, pi));
+    assert.isTrue(Orchestrator.canSteerQuestionAnswer(undefined, pi));
+    assert.isTrue(
+      Orchestrator.canSteerQuestionAnswer(true, { ...pi, reportsSteerAcceptance: true }),
+    );
+    assert.isFalse(
+      Orchestrator.canSteerQuestionAnswer(true, {
+        supportsActiveSteering: false,
+        reportsSteerAcceptance: true,
+      }),
+    );
+  });
+
   it.effect("does not let the parent's answer authorize the next tool call", () =>
     Effect.gen(function* () {
       const seeded = yield* seedDelegatedTask("approval");
@@ -586,12 +601,12 @@ it.layer(layerTest)("delegated task blocking questions", (it) => {
     }),
   );
 
-  it.effect(
-    "recovers a blocking wait after the caller switches to always and finishes without deciding",
-    () =>
+  it.effect.each(["completed", "interrupted"] as const)(
+    "recovers a blocking wait after the caller switches to always and ends %s without deciding",
+    (status) =>
       Effect.gen(function* () {
-        const seeded = yield* seedDelegatedTask("wait-mode", "settled_only");
-        const id = yield* ask(seeded, "wait-mode");
+        const seeded = yield* seedDelegatedTask("wait-mode-" + status, "settled_only");
+        const id = yield* ask(seeded, "wait-mode-" + status);
         const store = yield* ProjectionStore.ProjectionStoreV2;
         const threadId = seeded.parentThreadId;
         const read = store.getThreadRecords(threadId, ["runs", "messages"]);
@@ -601,7 +616,7 @@ it.layer(layerTest)("delegated task blocking questions", (it) => {
         yield* Orchestrator.OrchestratorV2.use((engine) =>
           engine.dispatch({
             type: "delegated_task.wake-policy",
-            commandId: CommandId.make("wait-finished"),
+            commandId: CommandId.make("wait-finished-" + status),
             parentThreadId: threadId,
             taskId: seeded.task.id,
             completionWake: "always",
@@ -617,13 +632,14 @@ it.layer(layerTest)("delegated task blocking questions", (it) => {
               id: EventId.make("wait-finished-" + run.id),
               runId: run.id,
               occurredAt,
-              payload: { ...run, status: "completed" as const, completedAt: occurredAt },
+              payload: { ...run, status, completedAt: occurredAt },
             };
             yield* (yield* EventSink.EventSinkV2).write({ events: [event] });
             yield* reactor.handle(event);
           });
         yield* finish(parent);
         const wake = (yield* read).runs.find((r) => r.id !== parent.id);
+        if (status === "interrupted") assert.isUndefined(wake);
         if (wake) yield* finish(wake);
         assert.isNull((yield* store.getRuntimeRequest(seeded.childThreadId, id))?.escalation);
       }),
