@@ -243,27 +243,17 @@ preflight passes. It cannot undo database migrations. If you have no matching
 backup and the previous version rejects the database, keep the data and use a
 release that supports it.
 
-### macOS app does not reopen after an Alpha update
-
-Updating an older **T3 Code (Alpha)** installation can replace it with
-**T3 Code (Beta)** without reopening the app. Open **T3 Code (Beta)** from
-Applications, or run:
-
-```sh
-open "/Applications/T3 Code (Beta).app"
-```
-
-If an old Dock shortcut no longer opens the app, remove it and add the Beta app
-from Applications again.
-
 ## If the desktop app does not start
 
-If the desktop app's server keeps failing at startup, T3 Code shows a "T3 Code
-could not start" window instead of the app. If a newer version is available,
-choose **Update** to install it. The window can also link to the last version
-that started on your computer. If you go back, follow the [restore steps](#restore-a-previous-version-and-its-data)
-so the older app starts with the matching backup. Use **Copy details** to include
-the error in a bug report.
+If the desktop server keeps failing at startup, the **T3 Code could not start**
+window shows the error. If it offers a newer build, choose **Update to**
+followed by the version number. If it offers **Open releases**, use that to
+check the fork's releases page. If a managed policy blocks startup, use
+**Copy details** and contact your administrator.
+
+Even a failed startup can migrate the database. The window does not offer
+a downgrade. To go back, choose **Quit** and [restore the previous version
+and its matching backup](#restore-a-previous-version-and-its-data).
 
 ## Registries and proxies
 

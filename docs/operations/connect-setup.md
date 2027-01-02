@@ -111,16 +111,30 @@ and set `T3CODEJP_RELAY_APNS_ENABLED=true`.
    [registration restrictions](#restricting-sign-ups) and device approval on a
    test host first. Include the [CLI over SSH](../user/remote-access.md#connecting-an-environment)
    and each client you plan to support.
-2. While the host still uses the old deployment, disable sharing there and
-   verify that the environment is deregistered. On a CLI host, run
-   `t3 connect unlink` before `t3 connect logout`. If unlink reports that it
-   could not revoke the relay record, retry when reachable or deregister it
-   from the old account. Logging out clears local credentials even if remote
-   revocation fails. Stop the migration until you can verify revocation.
-3. Follow the [data migration instructions](./release.md#installation-identity-and-existing-data).
+2. While the host still uses the old deployment, disable Connect there. On a
+   CLI host, use the full path to that installation's Connect-enabled CLI and
+   its home directory (the parent of `userdata`). Check both paths before
+   continuing. The first `t3` on `PATH` may belong to a different installation.
+   For example, in a POSIX shell, set `OLD_CLI` and `OLD_HOME` to those absolute
+   paths and check the old connection before unlinking it.
+
+   ```sh
+   "$OLD_CLI" connect status --base-dir "${OLD_HOME:?}"
+   ```
+
+   After confirming the target, run `"$OLD_CLI" connect unlink --base-dir "${OLD_HOME:?}"`.
+   If revocation fails, retry when reachable or deregister the environment
+   from the old account.
+
+3. Verify deregistration on the old relay before signing out. On a CLI host,
+   run `"$OLD_CLI" connect logout --base-dir "${OLD_HOME:?}"` only after that check.
+   Logging out clears local credentials even when remote revocation fails.
+4. Follow the [data migration instructions](./release.md#installation-identity-and-existing-data).
    Sign in to the fork on the host, enable Connect and sign in on each client.
-   Approve devices again as required. Check `t3 connect status` on a CLI host,
-   then open the same thread through the relay from another device.
+   Approve devices again as required. On a CLI host, set `FORK_CLI` and
+   `FORK_HOME` to the fork's absolute paths and run
+   `"$FORK_CLI" connect status --base-dir "${FORK_HOME:?}"`. Open the same thread
+   through the relay from another device.
 
 If a host cannot reconnect, use the direct route. Check the issuer, OAuth
 client and relay against the intended deployment. Restore the matching
