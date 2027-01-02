@@ -361,34 +361,6 @@ it.live(
     ),
 );
 
-it.live("does not reclaim an empty prepared parent via a normal launch or receipt replay", () =>
-  withGitRepo("launch-reservation-", ({ repo }) => {
-    const fixture = makeLaunchFixture({ workspaceRoot: repo });
-    return Effect.gen(function* () {
-      const sql = yield* SqlClient.SqlClient;
-      const launches = yield* ThreadLaunch.ThreadLaunchService;
-      const empty = launchInput({ command: "original", thread: "reserved" });
-      const parent = yield* launches.launch(empty);
-      yield* sql`INSERT INTO pm_work_preparations
-        (parent_thread_id,command_id,request_hash,launch_id,revision,base_commit,workspace_root,worktree_path,ready)
-        VALUES (${parent.threadId},'prepare','fixture',${empty.commandId},1,'base',${repo},'dedicated',1)`;
-      for (const command of ["new", "original"]) {
-        const result = yield* Effect.result(
-          launches.launch({
-            ...launchInput({ command, thread: "reserved", message: "take over" }),
-            reuseExistingThread: command === "new",
-          }),
-        );
-        assert.equal(result._tag, "Failure");
-      }
-      const threads = yield* ThreadManagement.ThreadManagementService;
-      const projection = yield* threads.getThreadProjection(parent.threadId);
-      assert.lengthOf(projection.runs, 0);
-      assert.lengthOf(projection.messages, 0);
-    }).pipe(Effect.provide(fixture.layer));
-  }),
-);
-
 it.live("an agent's launch never starts work above the modes it asks for", () =>
   withGitRepo("launch-mode-ceiling-", ({ repo }) => {
     const fixture = makeLaunchFixture({ workspaceRoot: repo });
@@ -418,6 +390,34 @@ it.live("an agent's launch never starts work above the modes it asks for", () =>
       const projection = yield* threads.getThreadProjection(created.threadId);
       assert.equal(projection.runs.length, 0);
       assert.equal(projection.messages.length, 0);
+    }).pipe(Effect.provide(fixture.layer));
+  }),
+);
+
+it.live("does not reclaim an empty prepared parent via a normal launch or receipt replay", () =>
+  withGitRepo("launch-reservation-", ({ repo }) => {
+    const fixture = makeLaunchFixture({ workspaceRoot: repo });
+    return Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const launches = yield* ThreadLaunch.ThreadLaunchService;
+      const empty = launchInput({ command: "original", thread: "reserved" });
+      const parent = yield* launches.launch(empty);
+      yield* sql`INSERT INTO pm_work_preparations
+        (parent_thread_id,command_id,request_hash,launch_id,revision,base_commit,workspace_root,worktree_path,ready)
+        VALUES (${parent.threadId},'prepare','fixture',${empty.commandId},1,'base',${repo},'dedicated',1)`;
+      for (const command of ["new", "original"]) {
+        const result = yield* Effect.result(
+          launches.launch({
+            ...launchInput({ command, thread: "reserved", message: "take over" }),
+            reuseExistingThread: command === "new",
+          }),
+        );
+        assert.equal(result._tag, "Failure");
+      }
+      const threads = yield* ThreadManagement.ThreadManagementService;
+      const projection = yield* threads.getThreadProjection(parent.threadId);
+      assert.lengthOf(projection.runs, 0);
+      assert.lengthOf(projection.messages, 0);
     }).pipe(Effect.provide(fixture.layer));
   }),
 );
