@@ -17,7 +17,7 @@ dependencies on it first. Previous revisions remain available on the same PM thr
 Mobile can read plans from the PM board. Plans stay on the managing environment.
 
 In the latest plan, open **Work package reservations** to set aside a parent
-thread ID and a branch name for a new worktree in the PM's project. A reservation
+thread ID and a branch name for a new worktree in the PM's workspace. A reservation
 doesn't create the thread, branch or files, or start an agent. If a reply is lost,
 check the list before retrying. You can release an unused reservation. A recorded
 launch or a linked run whose end cannot be confirmed blocks the change. Mobile
