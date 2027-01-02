@@ -45,20 +45,19 @@ export function PmWorkPlanReservations({
     pmBoardEnvironment.prepareReservation.permissionAtom(environmentId),
   );
   const prepare = useAtomCommand(pmBoardEnvironment.prepareReservation, { reportFailure: false });
-  const pending = useRef<PmPrepareReservation | null>(null);
-  const [draft, setDraft] = useState<{ parent: string; sha: string } | null>(null);
+  const pending = useRef(new Map<string, PmPrepareReservation>());
+  const [drafts, setDrafts] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const byId = new Map(reservations.data?.map((row) => [row.wpId, row]));
   const provision = async (wpId: string) => {
     const row = byId.get(wpId);
     const target = row?.target;
-    const baseCommit = draft?.sha.trim().toLowerCase();
+    const baseCommit = target && drafts[target.parentThreadId]?.trim().toLowerCase();
     if (
       !row ||
       !target ||
       target.preparation ||
-      draft?.parent !== target.parentThreadId ||
       !baseCommit ||
       !/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/u.test(baseCommit) ||
       !canPrepare ||
@@ -68,7 +67,7 @@ export function PmWorkPlanReservations({
       reservations.isPending
     )
       return;
-    const previous = pending.current;
+    const previous = pending.current.get(target.parentThreadId);
     const input =
       previous &&
       previous.wpId === wpId &&
@@ -85,7 +84,7 @@ export function PmWorkPlanReservations({
             baseCommit,
             commandId: CommandId.make(randomUUID()),
           };
-    pending.current = input;
+    pending.current.set(target.parentThreadId, input);
     setBusy(true);
     setError(null);
     const result = await prepare({ environmentId, input });
@@ -149,6 +148,7 @@ export function PmWorkPlanReservations({
         plan.packages.map((wp) => {
           const target = byId.get(wp.wpId)?.target;
           if (!target && !canReserveWorkPackage(wp)) return null;
+          const draft = target ? (drafts[target.parentThreadId] ?? "") : "";
           return (
             <div key={wp.wpId} className="grid min-w-0 gap-2 border-t border-border py-2">
               <div className="flex items-center justify-between gap-2">
@@ -202,10 +202,10 @@ export function PmWorkPlanReservations({
                   <label className="grid gap-1">
                     {gt`Full local commit SHA`}
                     <Input
-                      value={draft?.parent === target.parentThreadId ? draft.sha : ""}
+                      value={draft}
                       disabled={busy}
                       onChange={(event) =>
-                        setDraft({ parent: target.parentThreadId, sha: event.target.value })
+                        setDrafts({ ...drafts, [target.parentThreadId]: event.target.value })
                       }
                     />
                   </label>
@@ -216,8 +216,7 @@ export function PmWorkPlanReservations({
                     disabled={
                       busy ||
                       reservations.isPending ||
-                      draft?.parent !== target.parentThreadId ||
-                      !/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/iu.test(draft.sha.trim())
+                      !/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/iu.test(draft.trim())
                     }
                     onClick={() => void provision(wp.wpId)}
                   >{gt`Create worktree and thread`}</Button>

@@ -42,6 +42,7 @@ import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as SqlClient from "effect/sql/SqlClient";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
@@ -427,6 +428,7 @@ function failureDetail(error: unknown): string {
 const make = Effect.gen(function* () {
   const projects = yield* ProjectService.ProjectService;
   const setupTracker = yield* WorktreeSetupTracker.WorktreeSetupTracker;
+  const sql = yield* SqlClient.SqlClient;
   const cloneTracker = yield* ProjectCloneTracker.ProjectCloneTracker;
   const terminals = yield* TerminalManager.TerminalManager;
   const git = yield* GitWorkflow.GitWorkflowService;
@@ -1882,6 +1884,35 @@ const make = Effect.gen(function* () {
         }
       }
 
+      // An empty PM parent is already provisioned. Reuse and receipt replay can skip thread.create.
+      if (
+        input.reuseExistingThread ||
+        Option.isSome(launchReceipt) ||
+        input.workspaceStrategy.type === "existing_worktree" ||
+        input.workspaceStrategy.branch?.startsWith("t3-wp-")
+      ) {
+        const strategy = input.workspaceStrategy;
+        const checkout =
+          strategy.type === "existing_worktree"
+            ? yield* fileSystem
+                .realPath(strategy.worktreePath)
+                .pipe(Effect.orElseSucceed(() => path.resolve(strategy.worktreePath)))
+            : null;
+        const reserved = yield* sql`
+          SELECT 1 FROM pm_work_preparations
+           WHERE parent_thread_id = ${candidateThreadId} OR launch_id = ${input.commandId}
+              OR worktree_path = ${checkout} OR worktree_path = ${strategy.type === "existing_worktree" ? strategy.worktreePath : null}
+          UNION ALL SELECT 1 FROM pm_work_reservations r WHERE r.branch = ${strategy.branch ?? null}
+            AND r.version = (SELECT max(version) FROM pm_work_reservations WHERE
+              pm_thread_id = r.pm_thread_id AND plan_id = r.plan_id AND wp_id = r.wp_id)
+          LIMIT 1`.pipe(Effect.mapError(mapError(input, "resolve-project", candidateThreadId)));
+        if (reserved.length)
+          return yield* mapError(
+            input,
+            "resolve-project",
+            candidateThreadId,
+          )("This worktree belongs to a reserved work package.");
+      }
       if (input.reuseExistingThread === true && Option.isNone(launchReceipt)) {
         yield* validateReusableThread(input, candidateThreadId);
       }

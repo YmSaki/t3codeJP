@@ -3,6 +3,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
 import { CommandId, EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -17,6 +18,7 @@ import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
 import * as ProjectCloneTracker from "../project/ProjectCloneTracker.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
+import { withWorkspaceLease } from "../workspace/workspaceLease.ts";
 import * as PmService from "./PmService.ts";
 import * as PmStore from "./PmStore.ts";
 import * as Preparation from "./PmWorkPreparation.ts";
@@ -70,9 +72,36 @@ it.live(
       const environmentId = EnvironmentId.make("local");
       const projectId = ProjectId.make("project");
       const pmThreadId = ThreadId.make("pm");
+      const testScope = yield* Effect.scope;
+      const removable = yield* Deferred.make<boolean>();
       const preparation = yield* Preparation.make.pipe(
         Effect.provide(
           Layer.mergeAll(
+            Layer.succeed(GitVcsDriver.GitVcsDriver, {
+              ...git,
+              execute: (args) =>
+                Effect.gen(function* () {
+                  expect((yield* GitVcsDriver.RepositoryHooks)._tag).toBe("none");
+                  expect(args.env?.GIT_NO_LAZY_FETCH).toBe("1");
+                  expect(args.env?.GIT_ALLOW_PROTOCOL).toBe("");
+                  expect(args.args).not.toContain("fetch");
+                  const result = yield* git.execute(args);
+                  if (args.args.includes("worktree") && args.args.includes("add")) {
+                    const checkout = args.args.at(-2)!;
+                    const id = ThreadId.make(path.basename(checkout).slice("t3-wp-".length));
+                    // A removal waiting on the checkout must observe the persisted parent.
+                    yield* withWorkspaceLease(
+                      checkout,
+                      engine
+                        .getThreadShell(id)
+                        .pipe(
+                          Effect.flatMap((shell) => Deferred.succeed(removable, shell !== null)),
+                        ),
+                    ).pipe(Effect.forkIn(testScope));
+                  }
+                  return result;
+                }),
+            }),
             Layer.mock(ThreadManagement.ThreadManagementService)({
               dispatch: engine.dispatch,
               getThreadRecords: engine.getThreadRecords,
@@ -113,7 +142,7 @@ it.live(
         title: "Plan",
         planId: null,
         expectedRevision: 0,
-        packages: ["A", "B", "C"].map((key) => ({
+        packages: ["A", "B", "C", "D", "E", "F"].map((key) => ({
           key,
           wpId: null,
           path: [],
@@ -186,6 +215,7 @@ it.live(
       );
       const ready = yield* pm.prepareReservation(input);
       expect(results).toContainEqual(ready);
+      expect(yield* Deferred.await(removable)).toBe(true);
       const cwd = ready.target!.preparation!.worktreePath!;
       expect(cwd).not.toBe(root);
       expect(yield* run(cwd, "rev-parse", "HEAD")).toBe(baseCommit);
@@ -200,6 +230,63 @@ it.live(
       });
       expect(parent.messages).toHaveLength(0);
       expect(parent.runs).toHaveLength(0);
+      const side = ThreadId.make("side");
+      yield* engine.dispatch({
+        type: "thread.fork",
+        commandId: CommandId.make("side-chat"),
+        sourceThreadId: target.parentThreadId,
+        targetThreadId: side,
+        sideChat: true,
+        sourcePoint: { type: "latest_stable" },
+        createdBy: "user",
+        creationSource: "web",
+      });
+      yield* engine.dispatch({
+        type: "thread.metadata.update",
+        commandId: CommandId.make("rename-side"),
+        threadId: side,
+        title: "Notes",
+      });
+      expect((yield* engine.getThreadRecords(side, [])).thread.worktreePath).toBe(cwd);
+      yield* Effect.flip(
+        engine.dispatch({
+          ...create,
+          threadId: ThreadId.make("intruder"),
+          commandId: CommandId.make("takeover"),
+          worktreePath: cwd,
+          branch: target.branch,
+        }),
+      );
+      const missing = yield* reserve(3);
+      yield* Effect.flip(pm.prepareReservation({ ...missing.input, baseCommit: "0".repeat(40) }));
+      expect(yield* fs.exists(preparation.destination(missing.target.branch))).toBe(false);
+      const store = yield* PmStore.PmStore;
+      for (const index of [4, 5]) {
+        const late = yield* reserve(index);
+        const claim = yield* store.claimPreparation(
+          late.input,
+          "hash",
+          CommandId.make("late-" + index),
+          preparation.destination,
+        );
+        if (claim.replay) throw new Error("unexpected replay");
+        if (index === 4)
+          yield* sql`INSERT INTO pm_worklog_links VALUES('unknown-run',1,${pmThreadId},${plan.planId},${late.input.wpId})`;
+        else
+          yield* sql`UPDATE projection_projects SET tracked_folders_json='["folder"]' WHERE project_id=${projectId}`;
+        yield* Effect.flip(
+          engine.dispatch({
+            ...create,
+            commandId: claim.launchId,
+            threadId: late.target.parentThreadId,
+            branch: late.target.branch,
+            worktreePath: claim.worktreePath,
+          }),
+        );
+        expect(yield* engine.getThreadShell(late.target.parentThreadId)).toBeNull();
+        if (index === 5)
+          yield* sql`UPDATE projection_projects SET tracked_folders_json='[]' WHERE project_id=${projectId}`;
+      }
       yield* Effect.flip(pm.prepareReservation({ ...input, baseCommit: latest }));
       yield* Effect.flip(
         pm.prepareReservation({ ...input, commandId: CommandId.make("duplicate") }),

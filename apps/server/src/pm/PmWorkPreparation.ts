@@ -8,11 +8,12 @@ import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
 import * as ProjectCloneTracker from "../project/ProjectCloneTracker.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import { isWithinRoot } from "../workspace/KnownWorkspaces.ts";
+import { withWorkspaceLease } from "../workspace/workspaceLease.ts";
 import type { PmServiceOptions } from "./PmService.ts";
 
 const invalid = () => new PmWorkPlanError({ reason: "invalid" });
 
-export const makeCheckout = Effect.gen(function* () {
+const makeCheckout = Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem;
   const git = yield* GitVcsDriver.GitVcsDriver;
   const path = yield* Path.Path;
@@ -31,27 +32,21 @@ export const makeCheckout = Effect.gen(function* () {
     )
       return yield* invalid();
     const run = (cwd: string, args: readonly string[], allowNonZeroExit = false) =>
-      git.execute({
-        operation: "PmPreparation.localGit",
-        cwd,
-        args: [
-          "-c",
-          "core.hooksPath=/dev/null",
-          "-c",
-          "core.fsmonitor=false",
-          "-c",
-          "submodule.recurse=false",
-          ...args,
-        ],
-        env: {
-          GIT_NO_LAZY_FETCH: "1",
-          GIT_NO_REPLACE_OBJECTS: "1",
-          GIT_ALLOW_PROTOCOL: "",
-          GIT_LFS_SKIP_SMUDGE: "1",
-          GIT_TERMINAL_PROMPT: "0",
-        },
-        allowNonZeroExit,
-      });
+      git
+        .execute({
+          operation: "PmPreparation.localGit",
+          cwd,
+          args: ["-c", "core.fsmonitor=false", "-c", "submodule.recurse=false", ...args],
+          env: {
+            GIT_NO_LAZY_FETCH: "1",
+            GIT_NO_REPLACE_OBJECTS: "1",
+            GIT_ALLOW_PROTOCOL: "",
+            GIT_LFS_SKIP_SMUDGE: "1",
+            GIT_TERMINAL_PROMPT: "0",
+          },
+          allowNonZeroExit,
+        })
+        .pipe(Effect.provideService(GitVcsDriver.RepositoryHooks, { _tag: "none" }));
     const top = (yield* run(root, ["rev-parse", "--show-toplevel"])).stdout.trim();
     const physical = yield* fs.realPath(root);
     if (
@@ -79,6 +74,7 @@ export const makeCheckout = Effect.gen(function* () {
       .filter(Boolean)
       .flatMap((key) => ["-c", key + "=" + (key.endsWith(".required") ? "false" : "")]);
     yield* check;
+    if (isWithinRoot(path, worktreesDir, root)) return yield* invalid();
     yield* fs.makeDirectory(worktreesDir, { recursive: true });
     if (isWithinRoot(path, yield* fs.realPath(worktreesDir), physical)) return yield* invalid();
     // Git itself accepts an existing empty directory. Claim a fresh one exclusively.
@@ -123,36 +119,41 @@ export const make = Effect.gen(function* () {
       projectId,
     });
     const { target, root, launchId } = claim;
-    const worktreePath = yield* checkout(root, target.branch, baseCommit, check);
-    const { thread } = yield* threads.getThreadRecords(pmThreadId, []);
-    if (
-      thread.projectId !== projectId ||
-      thread.archivedAt ||
-      thread.deletedAt ||
-      worktreePath !== claim.worktreePath
-    )
-      return yield* invalid();
-    yield* threads.assertProviderInstanceEnabled({
-      commandId: launchId,
-      projectId,
-      instanceId: thread.modelSelection.instanceId,
-    });
-    yield* check;
-    // A normal launch can run setup and resume preparation. This records only an empty thread.
-    yield* threads.dispatch({
-      type: "thread.create",
-      commandId: launchId,
-      threadId: target.parentThreadId,
-      projectId,
-      title: claim.title,
-      modelSelection: thread.modelSelection,
-      runtimeMode: thread.runtimeMode,
-      interactionMode: thread.interactionMode,
-      branch: target.branch,
-      worktreePath,
-      createdBy: "user",
-      creationSource: "web",
-    });
+    return yield* withWorkspaceLease(
+      claim.worktreePath,
+      Effect.gen(function* () {
+        const worktreePath = yield* checkout(root, target.branch, baseCommit, check);
+        const { thread } = yield* threads.getThreadRecords(pmThreadId, []);
+        if (
+          thread.projectId !== projectId ||
+          thread.archivedAt ||
+          thread.deletedAt ||
+          worktreePath !== claim.worktreePath
+        )
+          return yield* invalid();
+        yield* threads.assertProviderInstanceEnabled({
+          commandId: launchId,
+          projectId,
+          instanceId: thread.modelSelection.instanceId,
+        });
+        yield* check;
+        // A normal launch can run setup and resume preparation. This records only an empty thread.
+        yield* threads.dispatch({
+          type: "thread.create",
+          commandId: launchId,
+          threadId: target.parentThreadId,
+          projectId,
+          title: claim.title,
+          modelSelection: thread.modelSelection,
+          runtimeMode: thread.runtimeMode,
+          interactionMode: thread.interactionMode,
+          branch: target.branch,
+          worktreePath,
+          createdBy: "user",
+          creationSource: "web",
+        });
+      }),
+    );
   });
   return { destination, create };
 });
