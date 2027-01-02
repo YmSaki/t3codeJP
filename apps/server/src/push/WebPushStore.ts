@@ -10,6 +10,7 @@ import {
   WebPushSubscriptionKeys,
   type WebPushVapidPublicKeyResult,
 } from "@t3tools/contracts/selfHost";
+import { PRODUCT_GITHUB_REPOSITORY } from "@t3tools/shared/productIdentity";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -24,7 +25,8 @@ import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import { parseWebPushEndpoint } from "./webPushEndpoint.ts";
 
 const DEFAULT_VAPID_KEY_ID = "default";
-const DEFAULT_VAPID_SUBJECT = "mailto:selfhost@t3.codes";
+const DEFAULT_VAPID_SUBJECT = `https://github.com/${PRODUCT_GITHUB_REPOSITORY}/issues`;
+const LEGACY_VAPID_SUBJECT = "mailto:selfhost@t3.codes";
 const VAPID_SECRET_REFERENCE_PREFIX = "secret-store:";
 const vapidSecretName = (id: string) => `web-push-vapid-${id}`;
 
@@ -428,9 +430,9 @@ export const make = Effect.gen(function* () {
   const ensureVapidKeys: WebPushStore["Service"]["ensureVapidKeys"] = Effect.fn(
     "WebPushStore.ensureVapidKeys",
   )(function* (subject = DEFAULT_VAPID_SUBJECT) {
-    return yield* vapidLock.withPermits(1)(
-      ensureVapidKeysLocked(subject.trim() || DEFAULT_VAPID_SUBJECT),
-    );
+    const contact = subject.trim() || DEFAULT_VAPID_SUBJECT;
+    const record = yield* vapidLock.withPermits(1)(ensureVapidKeysLocked(contact));
+    return record.subject === LEGACY_VAPID_SUBJECT ? { ...record, subject: contact } : record;
   });
 
   const getVapidPublicKey: WebPushStore["Service"]["getVapidPublicKey"] = Effect.fn(

@@ -4,6 +4,7 @@ import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 import * as Base64 from "effect/encoding/Base64";
 
+import { PRODUCT_NAME, PRODUCT_SLUG } from "@t3tools/shared/productIdentity";
 import * as GitHubAppAccess from "./GitHubAppAccess.ts";
 import * as SourceControlHost from "@t3tools/source-control-core/server/SourceControlHost";
 
@@ -70,16 +71,14 @@ export const cascadeRebaseStack = Effect.fn("cascadeRebaseStack")(function* (inp
   const authorization = `AUTHORIZATION: basic ${Base64.encode(`x-access-token:${Redacted.value(token)}`)}`;
   const env = {
     GIT_TERMINAL_PROMPT: "0",
-    GIT_CONFIG_COUNT: "4",
+    GIT_CONFIG_COUNT: "2",
     GIT_CONFIG_KEY_0: `http.${remote}.extraheader`,
     GIT_CONFIG_VALUE_0: authorization,
-    GIT_CONFIG_KEY_1: "user.name",
-    GIT_CONFIG_VALUE_1: "T3 Code",
-    GIT_CONFIG_KEY_2: "user.email",
-    GIT_CONFIG_VALUE_2: "noreply@t3.codes",
-    // Commits are made as T3 Code, which the user's signing key cannot sign for.
-    GIT_CONFIG_KEY_3: "commit.gpgsign",
-    GIT_CONFIG_VALUE_3: "false",
+    GIT_COMMITTER_NAME: PRODUCT_NAME,
+    GIT_COMMITTER_EMAIL: `noreply@${PRODUCT_SLUG}.invalid`,
+    // The user's signing key cannot sign for the automated committer.
+    GIT_CONFIG_KEY_1: "commit.gpgsign",
+    GIT_CONFIG_VALUE_1: "false",
   };
   const git = (args: ReadonlyArray<string>, allowNonZeroExit = false) =>
     process.run({
