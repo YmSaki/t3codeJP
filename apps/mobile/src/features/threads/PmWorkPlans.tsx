@@ -5,6 +5,7 @@ import { msg, useGT, useMessages } from "gt-react-native";
 import { useState } from "react";
 import { View } from "react-native";
 import { AppText as Text } from "../../components/ui/AppText";
+import { PmWorkPlanReservations } from "./PmWorkPlanReservations";
 import { Button } from "../../components/ui/Button";
 import { pmBoardEnvironment } from "../../state/pmBoard";
 import { useEnvironmentQuery } from "../../state/query";
@@ -33,8 +34,8 @@ export function PmWorkPlans({
 }) {
   const gt = useGT();
   const m = useMessages();
-  const estimates =
-    useEnvironmentServerConfig(environmentId)?.environment.capabilities.pmWorklog === true;
+  const capabilities = useEnvironmentServerConfig(environmentId)?.environment.capabilities;
+  const estimates = capabilities?.pmWorklog === true;
   const [selection, select] = useState<{ planId: string; revision?: number } | null>(null);
   const plans = useEnvironmentQuery(
     pmBoardEnvironment.workPlans({ environmentId, input: { pmThreadId } }),
@@ -102,6 +103,9 @@ export function PmWorkPlans({
               />
             ) : null}
           </View>
+          {capabilities?.pmWorkReservations && plan.revision === latest.revision ? (
+            <PmWorkPlanReservations key={plan.planId} environmentId={environmentId} plan={plan} />
+          ) : null}
           {plan.packages.map((wp) => (
             <View key={wp.wpId} className="gap-1 rounded-xl border border-border bg-card p-3">
               <Text className="font-t3-bold text-sm text-foreground">

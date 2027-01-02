@@ -124,6 +124,7 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.webPushSubscribe]: AuthSettingsWriteScope,
   [WS_METHODS.webPushUnsubscribe]: AuthSettingsWriteScope,
   [WS_METHODS.metaProjectsMutate]: AuthOrchestrationOperateScope,
+  [WS_METHODS.pmChangeReservation]: AuthOrchestrationOperateScope,
   [WS_METHODS.pmSaveWorkPlan]: AuthOrchestrationOperateScope,
   [WS_METHODS.pmSetRole]: AuthOrchestrationOperateScope,
   [WS_METHODS.pmSetKillSwitch]: AuthOrchestrationOperateScope,

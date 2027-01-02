@@ -181,6 +181,7 @@ function createTestBoardAtoms() {
     const calls: Array<string> = [];
 
     const client = {
+      [WS_METHODS.pmChangeReservation]: () => Effect.sync(() => calls.push("reserve")),
       [WS_METHODS.pmSaveWorkPlan]: () => Effect.sync(() => calls.push("save")),
       [WS_METHODS.pmGetBoard]: () =>
         Effect.sync(() => {
@@ -313,12 +314,37 @@ describe("createPmBoardEnvironmentAtoms", () => {
       expect(AsyncResult.isSuccess(resetExit)).toBe(true);
       expect(calls).toEqual(["stopAll", "killSwitch:false"]);
       const permission = atoms.saveWorkPlan.permissionAtom(envId);
+      const reservePermission = atoms.changeReservation.permissionAtom(envId);
+      expect(registry.get(reservePermission)).toBe(true);
       expect(registry.get(permission)).toBe(true);
       registry.set(
         sessionsAtom(envId),
         AsyncResult.success({ ...grantedSession, permissions: [AuthOrchestrationReadScope] }),
       );
       expect(registry.get(permission)).toBe(false);
+      expect(registry.get(reservePermission)).toBe(false);
+      const reserve = yield* Effect.promise(() =>
+        runAtomCommand(
+          registry,
+          atoms.changeReservation,
+          {
+            environmentId: envId,
+            input: {
+              environmentId: envId,
+              pmThreadId,
+              planId: "plan",
+              wpId: "wp",
+              commandId: CommandId.make("reserve"),
+              action: "reserve",
+              revision: 1,
+              expectedVersion: 0,
+            },
+          },
+          { reportFailure: false },
+        ),
+      );
+      expect(AsyncResult.isFailure(reserve)).toBe(true);
+      expect(calls).not.toContain("reserve");
       const denied = yield* Effect.promise(() =>
         runAtomCommand(
           registry,

@@ -320,6 +320,8 @@ const RPC_AGGREGATES = {
   [WS_METHODS.metaProjectsGetRollup]: "metaProjects",
   [WS_METHODS.kanbanListBoard]: "kanban",
   [WS_METHODS.kanbanMoveCard]: "kanban",
+  [WS_METHODS.pmReadReservations]: "pm",
+  [WS_METHODS.pmChangeReservation]: "pm",
   [WS_METHODS.pmListWorkPlans]: "pm",
   [WS_METHODS.pmGetWorkPlan]: "pm",
   [WS_METHODS.pmSaveWorkPlan]: "pm",

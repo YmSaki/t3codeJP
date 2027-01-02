@@ -26,6 +26,7 @@ import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as SqlSchema from "effect/sql/SqlSchema";
+import * as PmWorkReservations from "./PmWorkReservations.ts";
 import * as PmWorkPlanStore from "./PmWorkPlanStore.ts";
 
 import * as PmWorklog from "./PmWorklog.ts";
@@ -121,9 +122,11 @@ export interface PmUpdateWorkerProgressInput {
   readonly startedAt?: string | null | undefined;
 }
 
+type PlanOperations = PmWorkPlanStore.Operations & PmWorkReservations.Operations;
+
 export class PmStore extends Context.Service<
   PmStore,
-  PmWorkPlanStore.Operations & {
+  PlanOperations & {
     readonly getConfig: (
       threadId: ThreadId,
     ) => Effect.Effect<PmThreadConfigRecord | null, PmStoreError>;
@@ -578,8 +581,10 @@ const make = Effect.gen(function* () {
     return active;
   });
 
+  const plans = yield* PmWorkPlanStore.make;
   return PmStore.of({
-    ...(yield* PmWorkPlanStore.make),
+    ...plans,
+    ...(yield* PmWorkReservations.make(plans)),
     getConfig,
     listPmThreadsByMetaProject,
     upsertConfig,
