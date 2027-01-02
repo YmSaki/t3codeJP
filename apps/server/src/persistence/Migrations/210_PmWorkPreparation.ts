@@ -16,7 +16,8 @@ export default Effect.gen(function* () {
       ready INTEGER NOT NULL DEFAULT 0 CHECK (ready IN (0,1))
     )
   `;
-  // Guard the shared event log, including launch paths that bypass the PM service.
+  // Ordinary creates cannot set lineage. EventSink already checks that a deleted source's run
+  // is still shown by a live fork inside this transaction.
   yield* sql`
     CREATE TRIGGER pm_reserved_thread AFTER INSERT ON orchestration_events
     WHEN NEW.event_type IN ('thread.created','thread.metadata-updated')
@@ -37,13 +38,31 @@ export default Effect.gen(function* () {
           AND (
             (p.ready IS 1 AND EXISTS (
               SELECT 1 FROM orchestration_v2_projection_threads source
-              WHERE source.project_id = r.project_id AND source.deleted_at IS NULL
+              WHERE source.thread_id = CASE NEW.event_type WHEN 'thread.metadata-updated' THEN NEW.stream_id
+                ELSE json_extract(NEW.payload_json,'$.lineage.parentThreadId') END
+                AND source.project_id = r.project_id
                 AND json_extract(source.payload_json,'$.worktreePath') = p.worktree_path
-                AND ((NEW.event_type = 'thread.metadata-updated' AND source.thread_id = NEW.stream_id)
+                AND ((NEW.event_type = 'thread.metadata-updated' AND source.deleted_at IS NULL)
                   OR (NEW.event_type = 'thread.created' AND NEW.stream_id <> r.parent_thread_id
-                    AND json_extract(NEW.payload_json,'$.lineage.relationshipToParent') = 'fork'
-                    AND source.thread_id = json_extract(NEW.payload_json,'$.lineage.parentThreadId')
-                    AND json_extract(source.payload_json,'$.branch') IS json_extract(NEW.payload_json,'$.branch')))
+                    AND json_extract(source.payload_json,'$.branch') IS json_extract(NEW.payload_json,'$.branch')
+                    AND CASE json_extract(NEW.payload_json,'$.lineage.relationshipToParent')
+                      WHEN 'subagent' THEN source.deleted_at IS NULL
+                        AND json_extract(NEW.payload_json,'$.forkedFrom.type') = 'node'
+                        AND json_extract(NEW.payload_json,'$.forkedFrom.nodeId') IS NOT NULL
+                      WHEN 'fork' THEN source.deleted_at IS NULL OR (
+                        json_extract(NEW.payload_json,'$.forkedFrom.type') = 'run'
+                        AND json_extract(NEW.payload_json,'$.forkedFrom.threadId') = source.thread_id
+                        AND json_extract(NEW.payload_json,'$.forkedFrom.runId') IS NOT NULL)
+                    END))
+            ))
+            -- A delegated child's first message updates it before its projection is written.
+            OR (NEW.event_type = 'thread.metadata-updated' AND p.ready IS 1 AND EXISTS (
+              SELECT 1 FROM orchestration_events created
+              WHERE created.aggregate_kind = 'thread' AND created.stream_id = NEW.stream_id
+                AND created.command_id = NEW.command_id AND created.event_type = 'thread.created'
+                AND json_extract(created.payload_json,'$.projectId') = r.project_id
+                AND json_extract(created.payload_json,'$.worktreePath') = p.worktree_path
+                AND json_extract(created.payload_json,'$.branch') IS json_extract(NEW.payload_json,'$.branch')
             ))
             OR (NEW.event_type = 'thread.created' AND p.ready IS 0 AND p.launch_id IS NEW.command_id
               AND r.parent_thread_id IS NEW.stream_id AND r.branch IS json_extract(NEW.payload_json,'$.branch')

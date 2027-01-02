@@ -1,6 +1,18 @@
 import { expect, it } from "@effect/vitest";
-import { CommandId, EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
-import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import {
+  CommandId,
+  EnvironmentId,
+  ProjectId,
+  ThreadId,
+  MessageId,
+  RunId,
+} from "@t3tools/contracts/baseSchemas";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import * as DateTime from "effect/DateTime";
+import { makeRun, runEvent } from "../../testkit/PersistenceFixtures.ts";
+import * as EventSink from "../orchestration-v2/EventSink.ts";
+import { CodexProviderCapabilities } from "../orchestration-v2/Adapters/CodexAdapterSupport.ts";
+import * as ProviderAdapterRegistry from "../orchestration-v2/ProviderAdapterRegistry.ts";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -17,7 +29,20 @@ import * as Preparation from "./PmWorkPreparation.ts";
 
 const fixture = PmStore.layer.pipe(
   Layer.provideMerge(
-    McpToolkitSupport.makeMcpTestBaseLayer({ name: "pm-work-preparation", prefix: "pm-checkout-" }),
+    McpToolkitSupport.makeMcpTestBaseLayer({
+      name: "pm-work-preparation",
+      prefix: "pm-checkout-",
+      adapterRegistry: ProviderAdapterRegistry.layerFromAdapters([
+        McpToolkitSupport.makeScriptedProviderAdapter({
+          instanceId: ProviderInstanceId.make("codex"),
+          driver: ProviderDriverKind.make("codex"),
+          model: "example",
+          cwd: process.cwd(),
+          capabilities: CodexProviderCapabilities,
+          turns: [],
+        }),
+      ]),
+    }),
   ),
 );
 
@@ -224,6 +249,65 @@ it.live(
           branch: target.branch,
         }),
       );
+      const sink = yield* EventSink.EventSinkV2;
+      const runId = RunId.make("inherited");
+      const sourceThreadId = target.parentThreadId;
+      const completed = makeRun(sourceThreadId, runId, yield* DateTime.now, {
+        modelSelection: create.modelSelection,
+        providerInstanceId: create.modelSelection.instanceId,
+      });
+      yield* sink.write({ events: [runEvent("inherited", "run.created", completed)] });
+      const fork = (id: string, sourceRunId = runId) =>
+        engine.dispatch({
+          type: "thread.fork",
+          commandId: CommandId.make("fork-" + id),
+          sourceThreadId,
+          targetThreadId: ThreadId.make(id),
+          sourcePoint: { type: "run", runId: sourceRunId },
+          createdBy: "user",
+          creationSource: "web",
+        });
+      yield* fork("live");
+      const parentThreadId = sourceThreadId;
+      yield* engine.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make("start-live"),
+        threadId: parentThreadId,
+        messageId: MessageId.make("initial"),
+        text: "Share",
+        attachments: [],
+        dispatchMode: { type: "start_immediately" },
+        createdBy: "user",
+        creationSource: "web",
+      });
+      const parentRun = (yield* engine.getThreadRecords(parentThreadId, ["runs"])).runs.at(-1)!;
+      yield* engine.dispatch({
+        type: "delegated_task.request",
+        commandId: CommandId.make("delegate"),
+        parentThreadId,
+        parentRunId: parentRun.id,
+        parentNodeId: parentRun.rootNodeId!,
+        task: "Share",
+        modelSelection: create.modelSelection,
+        runtimeMode: create.runtimeMode,
+        interactionMode: create.interactionMode,
+        createdBy: "agent",
+        creationSource: "mcp",
+      });
+      const childId = (yield* engine.getThreadRecords(parentThreadId, ["subagents"])).subagents[0]!
+        .childThreadId!;
+      expect((yield* engine.getThreadRecords(childId, [])).thread.worktreePath).toBe(cwd);
+      yield* engine.dispatch({
+        type: "thread.delete",
+        commandId: CommandId.make("delete"),
+        threadId: sourceThreadId,
+      });
+      const hidden = yield* Effect.flip(fork("unshown", parentRun.id));
+      expect(String("cause" in hidden && hidden.cause)).toContain("was deleted");
+      yield* fork("inherited");
+      expect(
+        (yield* engine.getThreadRecords(ThreadId.make("inherited"), [])).thread.worktreePath,
+      ).toBe(cwd);
       const missing = yield* reserve(3);
       yield* Effect.flip(pm.prepareReservation({ ...missing.input, baseCommit: "0".repeat(40) }));
       expect(yield* fs.exists(preparation.destination(missing.target.branch))).toBe(false);
