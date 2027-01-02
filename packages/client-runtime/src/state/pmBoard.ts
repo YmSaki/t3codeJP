@@ -136,9 +136,12 @@ export function pmPlanLink(value: string) {
   const url = referenceUrl(value);
   if (!url) return null;
   const forge = sourceControlClients.findByPublicHost(url.hostname);
-  return forge && (forge.parseIssueUrl?.(url, false) || forge.parseChangeRequestUrl(url))
-    ? value
-    : null;
+  if (forge) {
+    return forge.parseIssueUrl?.(url, false) || forge.parseChangeRequestUrl(url) ? value : null;
+  }
+  // Some providers use a different public host for browser pages and repository keys.
+  const parsed = sourceControlClients.parseChangeRequestUrl(value);
+  return parsed && parsed.definition.publicHost === parsed.link.host ? value : null;
 }
 
 export function pmThreadLinks(
@@ -158,7 +161,7 @@ export function pmThreadLinks(
   }
   for (const pr of visibleThreadPullRequests(thread?.pullRequests ?? [])) {
     const url = referenceUrl(pr.url);
-    if (!url || url.hostname !== pr.host.toLowerCase()) continue;
+    if (!url) continue;
     const forge = sourceControlClients.findByPublicHost(url.hostname);
     const parsed = forge
       ? forge.parseChangeRequestUrl(url)

@@ -74,6 +74,7 @@ it("keeps unscoped plan references as text and preserves every explicit destinat
     "https://github.com/two/app/issues/7",
     "https://github.com/one/app/pull/7",
     "https://gitlab.com/one/app/-/merge_requests/7",
+    "https://cursor.com/codebase/acme/widgets/pull/42",
   ];
   expect(references.map(pmPlanLink)).toEqual(references);
   for (const ref of [
@@ -114,6 +115,13 @@ it("only opens matching links already on the selected thread", () => {
     snapshot: null,
     stack: null,
   } as const;
+  const origin = {
+    ...pr,
+    host: "origin.cursor.com",
+    repository: "acme/widgets",
+    number: 42,
+    url: "https://cursor.com/codebase/acme/widgets/pull/42",
+  };
   expect(pmThreadLinks(null)).toEqual([]);
   expect(
     pmThreadLinks({
@@ -125,6 +133,13 @@ it("only opens matching links already on the selected thread", () => {
       ],
       pullRequests: [
         pr,
+        origin,
+        {
+          ...origin,
+          host: "github.com",
+          number: 43,
+          url: "https://cursor.com/codebase/acme/widgets/pull/43",
+        },
         { ...pr, url: "https://github.com/two/app/pull/7" },
         { ...pr, url: "https://github.com/one/app/pull/8" },
         { ...pr, host: "gitlab.com", url: "https://gitlab.com/one/app/pull/7" },
@@ -132,7 +147,7 @@ it("only opens matching links already on the selected thread", () => {
         { ...pr, source: "stack-dismissed", number: 9, url: "https://github.com/one/app/pull/9" },
       ],
     }),
-  ).toEqual([issue.url, pr.url]);
+  ).toEqual([issue.url, pr.url, origin.url]);
 });
 
 const basePolicy: PmWorkerPolicy = {
