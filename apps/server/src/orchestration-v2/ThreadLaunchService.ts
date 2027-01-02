@@ -2030,7 +2030,8 @@ const make = Effect.gen(function* () {
       if (committedThread?.projectId !== input.projectId) {
         return yield* verificationError("Project identity changed.");
       }
-      if (claimed.replayed) {
+      // Empty-thread reuse replays a metadata claim, not the original profiled creation.
+      if (claimed.replayed && !input.reuseExistingThread) {
         const { thread } = yield* threads
           .getThreadRecords(threadId, [])
           .pipe(Effect.mapError(verificationError));
