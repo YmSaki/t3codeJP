@@ -314,6 +314,14 @@ it("requires review before starting a profiled thread and retries the same launc
   expect(launches[0]).not.toHaveProperty("initialMessage");
   await expect.element(editor).toBeVisible();
   await userEvent.click(editor);
+  await vi.waitFor(() =>
+    expect(
+      editor
+        .element()
+        .closest('[data-slot="composer-shell"]')
+        ?.querySelector('button[data-composer-shortcut~="composer.mode"]:not(:disabled)'),
+    ).toBeTruthy(),
+  );
   await insertText("First review");
   await userEvent.keyboard("{Enter}");
   await vi.waitFor(() =>

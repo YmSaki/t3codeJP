@@ -143,6 +143,7 @@ export function getComposerReasoningStep(
     prompt: string;
     cursor: number;
     includePlanAgent?: boolean | undefined;
+    profilePinned?: boolean;
     direction: 1 | -1;
   },
   m: M = mSource,
@@ -151,6 +152,7 @@ export function getComposerReasoningStep(
   cursor: number;
   modelOptions: ReadonlyArray<ProviderOptionSelection>;
 } | null {
+  if (input.profilePinned) return null;
   const { prompt, cursor } = input;
   const { selections } = resolveComposerOptionSelections(
     input.models,

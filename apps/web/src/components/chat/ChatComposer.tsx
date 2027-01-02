@@ -4805,6 +4805,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         }
         const change = getComposerReasoningStep(
           {
+            profilePinned: profileModelSelection !== undefined,
             provider: selectedProvider,
             instanceId: selectedInstanceId,
             model: selectedModel,

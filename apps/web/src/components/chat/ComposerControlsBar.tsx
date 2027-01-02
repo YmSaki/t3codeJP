@@ -148,6 +148,7 @@ export function ComposerControlsBar(props: {
     pickerOwnsModeShortcut,
   } = resolveComposerControlsOwnership({
     matchesDefault: accessMatchesDefault || props.permissionsShownInStrip,
+    profilePinned: props.profilePinned,
     collapsed: composerControlsCollapsed,
     measuredHiddenBlockCount,
   });
