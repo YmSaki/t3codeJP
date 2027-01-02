@@ -3,6 +3,7 @@ import { isOrchestrationV2WorkActive } from "@t3tools/contracts/orchestrationV2"
 import type {
   PmBoardDelegatedTask,
   PmBoardWorkerSummary,
+  PmWorkPlanSummary,
   PmWorkerPolicy,
   ThreadRole,
 } from "@t3tools/contracts/pm";
@@ -17,6 +18,17 @@ import { createEnvironmentRpcCommand, createEnvironmentRpcQueryAtomFamily } from
 export function createPmBoardEnvironmentAtoms<R, E>(
   runtime: Atom.AtomRuntime<EnvironmentRegistry | R, E>,
 ) {
+  const workPlans = createEnvironmentRpcQueryAtomFamily(runtime, {
+    label: "environment-data:pm:plans",
+    tag: WS_METHODS.pmListWorkPlans,
+    staleTimeMs: 5_000,
+    refreshIntervalMs: 15_000,
+  });
+  const workPlan = createEnvironmentRpcQueryAtomFamily(runtime, {
+    label: "environment-data:pm:plan",
+    tag: WS_METHODS.pmGetWorkPlan,
+    staleTimeMs: 5_000,
+  });
   const board = createEnvironmentRpcQueryAtomFamily(runtime, {
     label: "environment-data:pm:board",
     tag: WS_METHODS.pmGetBoard,
@@ -34,6 +46,16 @@ export function createPmBoardEnvironmentAtoms<R, E>(
     });
 
   return {
+    workPlans,
+    workPlan,
+    saveWorkPlan: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:pm:save-plan",
+      tag: WS_METHODS.pmSaveWorkPlan,
+      onSuccess: ({ environmentId, input }, registry) =>
+        Effect.sync(() => {
+          registry.refresh(workPlans({ environmentId, input: { pmThreadId: input.pmThreadId } }));
+        }),
+    }),
     board,
     /** Alias for board query used by callers enumerating worker rows. */
     listWorkers: board,
@@ -178,4 +200,16 @@ export function countActivePmWorkers(workers: ReadonlyArray<PmBoardWorkerSummary
     }
   }
   return count;
+}
+export function selectPmWorkPlan(
+  plans: readonly PmWorkPlanSummary[] | null,
+  selection: { readonly planId: string; readonly revision?: number } | null,
+) {
+  const current = selection ? plans?.find((plan) => plan.planId === selection.planId) : plans?.[0];
+  if (!current) return null;
+  return {
+    pmThreadId: current.pmThreadId,
+    planId: current.planId,
+    revision: selection?.revision ?? current.revision,
+  };
 }

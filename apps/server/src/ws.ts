@@ -3986,6 +3986,9 @@ const layerWsRpc = (
           [WS_METHODS.metaProjectsGetRollup]: (input) => metaProjectService.getRollup(input),
           [WS_METHODS.kanbanListBoard]: (input) => kanbanService.listBoard(input),
           [WS_METHODS.kanbanMoveCard]: (input) => kanbanService.moveCard(input),
+          [WS_METHODS.pmListWorkPlans]: (input) => pmService.listWorkPlans(input.pmThreadId),
+          [WS_METHODS.pmGetWorkPlan]: (input) => pmService.getWorkPlan(input),
+          [WS_METHODS.pmSaveWorkPlan]: (input) => pmService.saveWorkPlan(input),
           [WS_METHODS.pmGetBoard]: (input) =>
             pmService
               .getBoardSnapshot(input.pmThreadId, { includeDelegatedTasks: true })

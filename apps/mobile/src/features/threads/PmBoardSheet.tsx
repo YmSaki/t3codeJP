@@ -5,7 +5,7 @@ import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
-import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
+import { AuthOrchestrationOperateScope, AuthOrchestrationReadScope } from "@t3tools/contracts/auth";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { PmBoardDelegatedTask, PmWorkerStatus } from "@t3tools/contracts/pm";
 import type { ProviderApprovalDecision } from "@t3tools/contracts/providerPolicy";
@@ -30,6 +30,7 @@ import { useEnvironmentQuery } from "../../state/query";
 import { readEnvironmentScope, useEnvironmentScope } from "../../state/session";
 import { threadEnvironment } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
+import { PmWorkPlans } from "./PmWorkPlans";
 import { PendingApprovalCard } from "./PendingApprovalCard";
 
 const STATUS_LABELS = {
@@ -101,6 +102,7 @@ export function PmBoardSheet({
   const board = useEnvironmentQuery(
     pmBoardEnvironment.board({ environmentId, input: { pmThreadId } }),
   );
+  const canReadPlans = useEnvironmentScope(environmentId, AuthOrchestrationReadScope);
   const workers = board.data?.workers ?? [];
   const capabilities = useEnvironmentServerConfig(environmentId)?.environment.capabilities;
   const delegations = board.data ? pmBoardDelegations(board.data, capabilities) : null;
@@ -214,6 +216,16 @@ export function PmBoardSheet({
               </View>
               {delegations !== null ? (
                 <Stat label={gt`Active delegated tasks`} value={String(delegations.activeCount)} />
+              ) : null}
+              {canReadPlans &&
+              board.data.role === "pm" &&
+              capabilities?.pmWorkPlans &&
+              board.error === null ? (
+                <PmWorkPlans
+                  key={JSON.stringify([environmentId, pmThreadId])}
+                  environmentId={environmentId}
+                  pmThreadId={pmThreadId}
+                />
               ) : null}
               {approvals.length > 0 ? (
                 <View className="gap-3">

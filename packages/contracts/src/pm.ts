@@ -243,3 +243,73 @@ export class PmDispatchError extends Schema.TaggedError<PmDispatchError>()("PmDi
     return this.detail === undefined ? `${failed}.` : `${failed}: ${this.detail}`;
   }
 }
+export const PmWorkStage = Schema.Literals([
+  "unstarted",
+  "preparing",
+  "implementing",
+  "published",
+  "review",
+  "fixing",
+  "merged",
+  "closed",
+]);
+export type PmWorkStage = typeof PmWorkStage.Type;
+
+const planText = TrimmedNonEmptyString.check(Schema.isMaxLength(4096));
+const planKey = TrimmedNonEmptyString.check(Schema.isMaxLength(128));
+const workPackageFields = {
+  key: planKey.check(Schema.isPattern(/^[^,]+$/u)),
+  title: planText,
+  path: Schema.Array(planKey.check(Schema.isPattern(/^[^/]+$/u))).check(Schema.isMaxLength(16)),
+  requirement: planText,
+  specification: planText,
+  dependencies: Schema.Array(planKey).check(Schema.isMaxLength(256)),
+  issues: Schema.Array(planKey.check(Schema.isPattern(/^[^,]+$/u))).check(Schema.isMaxLength(64)),
+  stage: PmWorkStage,
+  waiting: Schema.NullOr(planText),
+  withdrawn: Schema.Boolean,
+};
+
+export const PmWorkPackage = Schema.Struct({ wpId: planKey, ...workPackageFields });
+export type PmWorkPackage = typeof PmWorkPackage.Type;
+export const PmSaveWorkPlanInput = Schema.Struct({
+  pmThreadId: ThreadId,
+  commandId: CommandId,
+  planId: Schema.NullOr(planKey),
+  expectedRevision: NonNegativeInt,
+  title: planText,
+  packages: Schema.Array(
+    Schema.Struct({
+      wpId: Schema.NullOr(planKey),
+      ...workPackageFields,
+    }),
+  ).check(Schema.isMinLength(1), Schema.isMaxLength(256)),
+});
+export type PmSaveWorkPlanInput = typeof PmSaveWorkPlanInput.Type;
+
+export const PmGetWorkPlanInput = Schema.Struct({
+  pmThreadId: ThreadId,
+  planId: planKey,
+  revision: Schema.optional(PositiveInt),
+});
+export type PmGetWorkPlanInput = typeof PmGetWorkPlanInput.Type;
+
+export const PmWorkPlanSummary = Schema.Struct({
+  pmThreadId: ThreadId,
+  planId: planKey,
+  revision: PositiveInt,
+  updatedAt: IsoDateTime,
+  title: planText,
+  total: NonNegativeInt,
+  counts: Schema.Array(Schema.Struct({ stage: PmWorkStage, count: PositiveInt })),
+});
+export type PmWorkPlanSummary = typeof PmWorkPlanSummary.Type;
+export const PmWorkPlan = Schema.Struct({
+  ...PmWorkPlanSummary.fields,
+  packages: Schema.Array(PmWorkPackage),
+});
+export type PmWorkPlan = typeof PmWorkPlan.Type;
+
+export class PmWorkPlanError extends Schema.TaggedError<PmWorkPlanError>()("PmWorkPlanError", {
+  reason: Schema.Literals(["unavailable", "conflict", "invalid", "dependency", "storage"]),
+}) {}

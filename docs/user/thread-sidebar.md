@@ -4,6 +4,18 @@ Use a new thread for a separate task. Choose **New worktree** when its code chan
 need a separate branch and working directory. Threads in the same checkout share its
 branch, so T3 Code refuses a branch switch there while one of them is working.
 
+## Track work in a PM thread
+
+On web or desktop, open **PM Board → New plan** in a PM thread. Give each work
+package a unique key, a requirement and a specification. Use `/` between group names
+and commas between dependency keys or issue references. Saving records your progress
+without launching workers. Update stages and waiting reasons with **Edit plan**.
+
+The board counts each package once, even before work starts. Withdraw a package to
+exclude it from the total, and clear **Withdrawn** to restore it. Remove active
+dependencies on it first. Previous revisions remain available on the same PM thread.
+Mobile can read plans from the PM board. Plans stay on the managing environment.
+
 ## Resize or hide the sidebar
 
 On web and desktop, drag the sidebar's right edge to resize it. Continue left past its minimum

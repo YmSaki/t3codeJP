@@ -8,6 +8,7 @@ import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
+import { AuthOrchestrationReadScope } from "@t3tools/contracts/auth";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { isOrchestrationV2WorkActive } from "@t3tools/contracts/orchestrationV2";
 import type {
@@ -32,6 +33,7 @@ import {
 } from "lucide-react";
 import { useState } from "react";
 
+import { PmWorkPlans } from "./PmWorkPlans";
 import { useNowMinuteMs } from "~/hooks/useNowMinute";
 import {
   buildPmPendingInbox,
@@ -44,6 +46,7 @@ import {
 import { useServerConfigs } from "~/state/entities";
 import { useEnvironmentIdentities } from "~/state/environments";
 import { pmBoardEnvironment, usePmBoard, usePmBoardActions } from "~/state/pmBoard";
+import { useEnvironmentScope, useEnvironmentScopeDenied } from "~/state/session";
 import { metaProjectRoleLabel } from "../metaProject/metaProjectCopy";
 import { Alert, AlertDescription, AlertTitle } from "../ui/alert";
 import { Badge } from "../ui/badge";
@@ -134,6 +137,8 @@ export function PmControlPanel(props: PmControlPanelProps) {
   const { board, error, isPending, refresh } = usePmBoard(props.environmentId, props.pmThreadId);
   const actions = usePmBoardActions();
 
+  const canReadPlans = useEnvironmentScope(props.environmentId, AuthOrchestrationReadScope);
+  const readDenied = useEnvironmentScopeDenied(props.environmentId, AuthOrchestrationReadScope);
   const canStopAll = useAtomValue(pmBoardEnvironment.stopAll.permissionAtom(props.environmentId));
   const canToggleKillSwitch = useAtomValue(
     pmBoardEnvironment.setKillSwitch.permissionAtom(props.environmentId),
@@ -375,6 +380,14 @@ export function PmControlPanel(props: PmControlPanelProps) {
             </Alert>
           ) : null}
 
+          {(board === null || board.role === "pm") && capabilities?.pmWorkPlans && !readDenied ? (
+            <PmWorkPlans
+              available={canReadPlans && board?.role === "pm" && error === null}
+              key={JSON.stringify([props.environmentId, props.pmThreadId])}
+              environmentId={props.environmentId}
+              pmThreadId={props.pmThreadId}
+            />
+          ) : null}
           {board?.killSwitchActive ? (
             <Alert variant="warning">
               <OctagonAlertIcon className="size-4" aria-hidden />
