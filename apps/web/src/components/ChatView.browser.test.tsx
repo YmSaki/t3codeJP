@@ -221,7 +221,15 @@ function hostClockAhead(aheadMs: number): Disposable {
   };
 }
 
+function installChatStyles() {
+  const style = document.createElement("style");
+  style.textContent = stylesheet;
+  document.head.append(style);
+  return { [Symbol.dispose]: () => style.remove() };
+}
+
 it("requires review before starting a profiled thread and retries the same launch without sending the draft", async () => {
+  using _style = installChatStyles();
   const selection = {
     instanceId: ProviderInstanceId.make("codex"),
     model: "gpt-5.4",
@@ -2242,10 +2250,7 @@ it.each(["ship it", ""])(
   },
 );
 it("keeps the active checklist by the composer while long output scrolls past it", async () => {
-  const style = document.createElement("style");
-  style.textContent = stylesheet;
-  document.head.append(style);
-  using _style = { [Symbol.dispose]: () => style.remove() };
+  using _style = installChatStyles();
 
   const thread = threadWithHistory("long-checklist", 1);
   const run = runningRun(thread.id, "long-checklist-run-0", 1, "long-checklist-user-0");
