@@ -334,6 +334,24 @@ const make = Effect.gen(function* () {
           message: "Delegated tasks require an active run owned by this MCP provider session.",
         });
       }
+      if (input.baseRef !== undefined && input.isolation !== "worktree") {
+        return yield* new OrchestratorMcpFailure({
+          code: "invalid_request",
+          message: "baseRef requires worktree isolation.",
+        });
+      }
+      if (input.baseRef !== undefined && input.clientRequestId !== undefined) {
+        const accepted = yield* acceptedDelegation(scope, input.clientRequestId);
+        if (accepted?.remoteChild !== undefined) {
+          if (accepted.remoteChild.environmentId !== input.target.environmentId) {
+            return yield* new OrchestratorMcpFailure({
+              code: "invalid_request",
+              message: "A delegation retry must use the original environment.",
+            });
+          }
+          return { taskId: accepted.id };
+        }
+      }
       const parentNodeId = parentRun.rootNodeId;
       const { target } = input;
       // The provider and model inherit as they do for a task here. Another
@@ -409,12 +427,13 @@ const make = Effect.gen(function* () {
           modelSelection: { instanceId, model, ...(options === undefined ? {} : { options }) },
           ...(runtimeMode === undefined ? {} : { runtimeMode }),
           ...(interactionMode === undefined ? {} : { interactionMode }),
-          // A remote worktree branches from the peer project's default branch.
           // Shared is explicit so the peer's own new-thread default (possibly worktree) does not apply.
           workspaceStrategy:
-            input.isolation === "worktree"
-              ? { type: "worktree" as const }
-              : { type: "root" as const },
+            input.baseRef !== undefined
+              ? { type: "delegated_worktree" as const, baseRef: input.baseRef }
+              : input.isolation === "worktree"
+                ? { type: "worktree" as const }
+                : { type: "root" as const },
           message: task,
           clientRequestId: `delegate:${scope.thread.threadId}:${key}`,
           // The thread there shows it is this thread's subagent, with a way back.

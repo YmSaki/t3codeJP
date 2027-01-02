@@ -98,7 +98,10 @@ import * as RemoteDelegation from "./RemoteDelegation.ts";
 // would for a local child.
 
 const laptop = descriptorOf("environment-laptop", "Laptop");
-const box = descriptorOf("environment-box", "Box", { runScopedThreadWait: true });
+const box = descriptorOf("environment-box", "Box", {
+  runScopedThreadWait: true,
+  pinnedDelegationBase: true,
+});
 /** The box on a version whose thread waits name the thread's latest answer, whoever sent it. */
 const olderBox = descriptorOf("environment-box", "Box");
 const boxProject = ProjectId.make("project:box");
@@ -2892,7 +2895,7 @@ it.live(
             ]);
           yield* commit("init");
           // The peer defaults new threads to worktrees, which a task without worktree isolation must not inherit.
-          const { thread, a } = yield* setupDelegation({
+          const { thread, a, b } = yield* setupDelegation({
             box: { defaultThreadEnvMode: "worktree", workspaceRoot: repo },
           });
           const target = {
@@ -2949,9 +2952,9 @@ it.live(
           yield* commit("local");
           const base = yield* output(repo, ["rev-parse", "main"]);
           expect(base).not.toBe(yield* output(repo, ["rev-parse", "HEAD"]));
-          const batch = (useWorktree?: boolean) =>
+          const batch = (useWorktree?: boolean, baseRef?: string) =>
             a.call("pm_dispatch_batch", {
-              commandId: "batch-" + String(useWorktree),
+              commandId: "batch-" + String(useWorktree) + (baseRef ?? ""),
               items: [
                 {
                   clientKey: "api",
@@ -2960,6 +2963,7 @@ it.live(
                   providerInstanceId: instanceId,
                   model: "gpt-5.4",
                   ...(useWorktree === undefined ? {} : { useWorktree }),
+                  ...(baseRef === undefined ? {} : { baseRef }),
                   brief: {
                     objective: "Edit",
                     background: "",
@@ -3070,6 +3074,91 @@ it.live(
           expect(resumed.thread.worktreePath).toBe(stopped.thread.worktreePath);
           expect(resumed.thread.branch).toBe(stopped.thread.branch);
           expect(yield* fileSystem.readFileString(artifact)).toBe("progress");
+
+          yield* a.pm.setThreadRole({
+            threadId: parentThreadId,
+            role: "pm",
+            metaProjectId: metaProject.id,
+            policy: {
+              ...(yield* a.pm.getConfig(parentThreadId)).policy,
+              requireWorktreeIsolation: false,
+            },
+          });
+          const named = { ...isolated, clientRequestId: "named", baseRef: "main" };
+          yield* Ref.set(b.descriptor, olderBox);
+          const unsupported = yield* a.call("delegate_task", named);
+          expect(JSON.stringify(unsupported.content)).toContain("Update the linked environment");
+          const unsupportedBatch = yield* batch(undefined, "main");
+          expect(JSON.stringify(unsupportedBatch.content)).toContain(
+            "Update the linked environment",
+          );
+          yield* Ref.set(b.descriptor, box);
+          const missing = yield* a.call("delegate_task", { ...named, baseRef: "absent" });
+          expect(missing.isError).toBe(true);
+          expect(JSON.stringify(missing.content)).toContain("absent");
+          const missingBatch = yield* batch(undefined, "absent");
+          expect(missingBatch.isError).toBe(true);
+          expect(JSON.stringify(missingBatch.content)).toContain("baseRef");
+          expect((yield* a.call("delegate_task", { ...named, isolation: "shared" })).isError).toBe(
+            true,
+          );
+          expect((yield* batch(false, "main")).isError).toBe(true);
+          const unfetched = yield* output(repo, [
+            "--git-dir=origin.git",
+            "-c",
+            "user.email=test@example.com",
+            "-c",
+            "user.name=Test",
+            "commit-tree",
+            "refs/heads/main^{tree}",
+            "-m",
+            "only on remote",
+          ]);
+          yield* runGit(["config", "remote.origin.promisor", "true"]);
+          const unavailable = yield* a.call("delegate_task", { ...named, baseRef: unfetched });
+          expect(unavailable.isError).toBe(true);
+          expect(
+            yield* spawner.exitCode(
+              ChildProcess.make("git", ["--no-lazy-fetch", "cat-file", "-e", unfetched], {
+                cwd: repo,
+              }),
+            ),
+          ).not.toBe(0);
+          yield* runGit(["config", "remote.origin.promisor", "false"]);
+          yield* runGit(["tag", "main", "local"]);
+          expect(
+            (yield* output(repo, ["worktree", "list", "--porcelain"])).match(/^worktree /gm),
+          ).toHaveLength(4);
+
+          drop = true;
+          expect((yield* a.call("delegate_task", named)).isError).toBe(true);
+          const lostDirect = lost;
+          expect((yield* batch(undefined, "main")).isError).toBe(true);
+          const lostBatch = lost;
+          drop = false;
+          yield* runGit(["tag", "-d", "main"]);
+          yield* runGit(["branch", "-D", "main"]);
+          const replay = yield* a.call("delegate_task", named);
+          expect(replay.isError, JSON.stringify(replay.content)).toBe(false);
+          const replayBatch = yield* batch(undefined, "main");
+          expect(replayBatch.isError, JSON.stringify(replayBatch.content)).toBe(false);
+          const directId = childOf(replay);
+          const batchId = (
+            replayBatch.structuredContent as { dispatched: [{ threadId: ThreadId }] }
+          ).dispatched[0].threadId;
+          expect(lostDirect).toContain(directId);
+          expect(lostBatch).toContain(batchId);
+          expect(directId).not.toBe(batchId);
+          yield* Ref.set(b.descriptor, olderBox);
+          expect(childOf(yield* a.call("delegate_task", named))).toBe(directId);
+          expect((yield* batch(undefined, "main")).structuredContent).toMatchObject({
+            dispatched: [{ threadId: batchId }],
+          });
+          yield* prepared(directId);
+          yield* prepared(batchId);
+          expect(
+            (yield* output(repo, ["worktree", "list", "--porcelain"])).match(/^worktree /gm),
+          ).toHaveLength(6);
         }),
       ).pipe(
         Effect.provide(Layer.merge(NodeHttpServer.layerTest, NodeServices.layer)),

@@ -616,6 +616,13 @@ branch, the task is refused instead of running in the project's checkout.
 If the other machine revokes the link, or the link is removed here, the task
 fails with that reason.
 
+To start from a particular branch or commit, ask the agent to set `baseRef`
+on `delegate_task` or on a worker in `pm_dispatch_batch`. The linked machine
+must already have that revision. It pins the commit when it accepts the task
+and uses a separate worktree. A shared checkout, a missing revision or a
+linked machine without this feature will cause the request to fail. If a reply
+is lost, retry with the same request ID in the same session.
+
 ### Worklog across linked machines
 
 Each machine keeps a copy of its linked machines' worklogs, so the Worklog page
@@ -631,6 +638,11 @@ an older version that cannot share its worklog is marked as needing an update.
 Select a worker or delegated task to open its thread. The board also shows
 issue and pull request links from threads you can read when their details
 are available. A task without a thread has no thread to open.
+
+**Preparing** means a local run is still setting up. After **Stop all**, check
+the linked thread before resuming work. A stop request can remain unconfirmed
+even while a later run is active. The board keeps the warning visible for
+earlier requests too. The absence of a warning alone cannot confirm a stop.
 
 To add links to a work package, edit the plan on web or desktop. Paste full
 HTTPS issue or pull request URLs from supported public hosts, separated by

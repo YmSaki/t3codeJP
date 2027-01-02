@@ -205,6 +205,9 @@ export const OrchestratorMcpDelegateTaskInput = Schema.Struct({
   ),
   title: Schema.optional(OrchestratorMcpTitle),
   role: Schema.optional(OrchestratorMcpTaskRole),
+  baseRef: Schema.optional(GitRefName).annotate({
+    description: "Linked worktree only. Pin a branch or commit available in the target project.",
+  }),
   isolation: Schema.optional(
     Schema.Literals(["shared", "worktree"]).annotate({
       description:

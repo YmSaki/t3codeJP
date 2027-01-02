@@ -71,8 +71,10 @@ describe("boardDelegatedTasks", () => {
   });
 
   it("leaves a linked-environment PM worker to its worker row, in rows, count and stop", () => {
-    const { rows, count } = boardDelegatedTasks({
+    const { rows, count, workerActivity } = boardDelegatedTasks({
       tasks: [task("worker", "running", remote("thread-worker")), task("plain", "running")],
+      pendingWorkerStops: [{ environmentId: there, threadId: ThreadId.make("thread-worker") }],
+      preparingThreadIds: [ThreadId.make("thread-worker"), ThreadId.make("child-plain")],
       total: 12,
       hereEnvironmentId: here,
       workers: [
@@ -80,6 +82,13 @@ describe("boardDelegatedTasks", () => {
         { environmentId: here, workerThreadId: ThreadId.make("thread-local-worker") },
       ],
     });
+    expect(
+      workerActivity({ environmentId: there, workerThreadId: ThreadId.make("thread-worker") }),
+    ).toEqual({ stopPending: true });
+    expect(
+      workerActivity({ environmentId: here, workerThreadId: ThreadId.make("thread-worker") }),
+    ).toEqual({ preparing: true });
+    expect(rows[0]?.preparing).toBe(true);
     expect(rows.map((row) => row.taskId)).toEqual(["plain"]);
     expect(stoppableDelegatedTaskIds(rows)).toEqual(["plain"]);
     expect(count).toBe(11);

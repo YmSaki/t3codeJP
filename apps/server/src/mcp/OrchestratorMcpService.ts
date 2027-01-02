@@ -3781,7 +3781,12 @@ const make = Effect.gen(function* () {
         if (requested.target !== undefined && environmentId !== undefined) {
           yield* requireCapability(callerScope);
           const scope = yield* requireThreadScope(callerScope, "delegate_task");
-          const input = yield* withPmIsolation(scope.thread.threadId, requested);
+          const input = yield* withPmIsolation(
+            scope.thread.threadId,
+            requested.baseRef !== undefined && requested.isolation === undefined
+              ? { ...requested, isolation: "worktree" }
+              : requested,
+          );
           // The task's child runs as an ordinary thread there; this thread keeps the task.
           const { taskId } = yield* remoteDelegation.delegate(scope, {
             ...input,
@@ -3793,6 +3798,12 @@ const make = Effect.gen(function* () {
             : readTask(scope, taskId, false, true);
         }
         const { scope, parent } = yield* loadThreadCaller(callerScope, "delegate_task");
+        if (requested.baseRef !== undefined) {
+          return yield* failure(
+            "invalid_request",
+            "baseRef requires a linked environment and worktree isolation.",
+          );
+        }
         const input = yield* withPmIsolation(scope.thread.threadId, requested);
         if (
           input.target?.projectId !== undefined &&

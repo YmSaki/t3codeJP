@@ -190,6 +190,10 @@ const ThreadLaunchWorkspaceStrategy = Schema.Union([
     branch: Schema.optional(GitRefName),
   }),
   Schema.Struct({
+    type: Schema.Literal("delegated_worktree"),
+    baseRef: GitRefName,
+  }),
+  Schema.Struct({
     type: Schema.Literal("worktree"),
     baseRef: Schema.optional(GitRefName),
     branch: Schema.optional(GitRefName),
@@ -203,6 +207,10 @@ const ThreadLaunchWorkspaceStrategy = Schema.Union([
     ),
   }),
 ]);
+
+export const unresolvedDelegationBase = (revision: string) =>
+  `Cannot resolve delegated baseRef "${revision}" to a commit in the linked project.`;
+
 const ThreadLaunchTool = Tool.make("t3_thread_launch", {
   ...shared,
   description:

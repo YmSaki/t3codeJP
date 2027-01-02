@@ -925,6 +925,7 @@ export interface OlderSettledThreadsListing {
 }
 
 export interface DirectAppOwnedTaskSummary {
+  readonly stopPending?: boolean;
   readonly question?: DelegatedQuestionSummary;
   readonly id: NodeId;
   readonly status: OrchestrationV2Subagent["status"];
@@ -942,6 +943,8 @@ export interface DirectAppOwnedTaskSummary {
 }
 
 export interface DirectAppOwnedTasks {
+  readonly preparingThreadIds?: ReadonlyArray<ThreadId>;
+  readonly pendingWorkerStops?: ReadonlyArray<ScopedThreadRef>;
   /** Unfinished tasks first, then finished ones newest first. */
   readonly tasks: ReadonlyArray<DirectAppOwnedTaskSummary>;
   readonly total: number;
@@ -10702,10 +10705,19 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           readonly title: string | null;
           readonly remote_environment_id: string | null;
           readonly remote_thread_id: string | null;
+          readonly stop_pending: number;
           readonly remote_label: string | null;
         }
+        // Match RemoteDelegation.followOnce. A recorded stop can also end in a mode refusal.
+        const stopPending = sql`(
+          json_extract(task.payload_json, '$.remoteChild.threadId') IS NOT NULL
+          AND json_extract(task.payload_json, '$.result') IS NOT NULL
+          AND (json_extract(task.payload_json, '$.remoteChild.stoppedThere') IS 0
+            OR (task.status IN ('interrupted', 'cancelled')
+              AND json_extract(task.payload_json, '$.remoteChild.stoppedThere') IS NOT 1))
+        )`;
         const columns = sql`task.subagent_id, task.status, task.child_thread_id,
-        task.started_at, task.updated_at,
+        task.started_at, task.updated_at, ${stopPending} AS stop_pending,
         (child.thread_id IS NOT NULL AND child.deleted_at IS NULL) AS child_live,
         json_extract(task.payload_json, '$.title') AS title,
         json_extract(task.payload_json, '$.remoteChild.environmentId') AS remote_environment_id,
@@ -10742,12 +10754,13 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         const unfinished = yield* sql<Row>`SELECT ${columns}
         WHERE task.thread_id = ${threadId} AND task.origin = 'app_owned'
           AND ${includeTarget}
-          AND task.status IN ('idle', 'pending', 'running', 'waiting')
+          AND (task.status IN ('idle', 'pending', 'running', 'waiting') OR ${stopPending})
         ORDER BY COALESCE(task.started_at, ''), task.subagent_id`;
         const finished = yield* sql<Row>`SELECT ${columns}
         WHERE task.thread_id = ${threadId} AND task.origin = 'app_owned'
           AND ${includeTarget}
           AND task.status NOT IN ('idle', 'pending', 'running', 'waiting')
+          AND NOT ${stopPending}
         ORDER BY COALESCE(task.completed_at, task.updated_at) DESC,
           task.subagent_id DESC
         LIMIT ${options.finishedLimit}`;
@@ -10759,6 +10772,30 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             ? [row.child_thread_id]
             : [],
         );
+        const localTargets = [...localExclusions, ...children];
+        const preparing =
+          options.includeQuestions === false || localTargets.length === 0
+            ? []
+            : yield* sql<{ thread_id: string }>`
+            SELECT t.thread_id FROM orchestration_v2_projection_threads t
+            WHERE t.thread_id IN (SELECT value FROM json_each(${encodeIdList(localTargets)}))
+              AND t.deleted_at IS NULL
+              AND (SELECT r.status FROM orchestration_v2_projection_runs r
+                WHERE r.thread_id = t.thread_id AND r.status IN ('preparing','starting','running')
+                  AND NOT ${isSilentShellRun("r")}
+                ORDER BY r.ordinal DESC, r.run_id DESC LIMIT 1) = 'preparing'
+          `;
+        const pendingWorkers =
+          options.includeQuestions === false || remoteExclusions.length === 0
+            ? []
+            : yield* sql<{ environment_id: string; thread_id: string }>`
+            -- A queued run can stop before an earlier run in the same thread.
+            SELECT DISTINCT json_extract(task.payload_json, '$.remoteChild.environmentId') AS environment_id,
+              json_extract(task.payload_json, '$.remoteChild.threadId') AS thread_id
+            FROM orchestration_v2_projection_subagents task
+            WHERE task.thread_id = ${threadId} AND task.origin = 'app_owned'
+              AND ${stopPending} AND NOT (${includeTarget})
+          `;
         const questions = new Map<string, DelegatedQuestionSummary>();
         if (options.includeQuestions !== false && children.length > 0) {
           const rows = yield* sql<{
@@ -10818,7 +10855,13 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           }
         }
         return {
+          preparingThreadIds: preparing.map((row) => ThreadId.make(row.thread_id)),
+          pendingWorkerStops: pendingWorkers.map((row) => ({
+            environmentId: EnvironmentId.make(row.environment_id),
+            threadId: ThreadId.make(row.thread_id),
+          })),
           tasks: [...unfinished, ...finished].map((row) => ({
+            ...(row.stop_pending === 1 && { stopPending: true }),
             ...(questions.has(row.subagent_id)
               ? { question: questions.get(row.subagent_id)! }
               : {}),

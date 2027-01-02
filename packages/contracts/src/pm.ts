@@ -3,6 +3,7 @@ import * as Schema from "effect/Schema";
 import {
   CommandId,
   EnvironmentId,
+  GitRefName,
   IsoDateTime,
   NodeId,
   NonNegativeInt,
@@ -83,6 +84,8 @@ export const PmBoardWorkerSummary = Schema.Struct({
   environmentId: EnvironmentId,
   projectId: ProjectId,
   title: TrimmedNonEmptyString,
+  preparing: Schema.optionalKey(Schema.Boolean),
+  stopPending: Schema.optionalKey(Schema.Boolean),
   status: PmWorkerStatus,
   targetRepoRole: Schema.NullOr(TrimmedNonEmptyString),
   providerInstanceId: Schema.NullOr(ProviderInstanceId),
@@ -116,6 +119,8 @@ export const PmBoardDelegatedTask = Schema.Struct({
   threadId: Schema.NullOr(ThreadId),
   label: Schema.NullOr(Schema.String),
   title: Schema.NullOr(Schema.String),
+  preparing: Schema.optionalKey(Schema.Boolean),
+  stopPending: Schema.optionalKey(Schema.Boolean),
   status: OrchestrationV2Subagent.fields.status,
   stoppable: Schema.Boolean,
   startedAt: Schema.NullOr(IsoDateTime),
@@ -135,6 +140,9 @@ export const PmDispatchBatchItem = Schema.Struct({
   providerInstanceId: Schema.optional(ProviderInstanceId),
   model: Schema.optional(TrimmedNonEmptyString),
   runtimeMode: Schema.optional(RuntimeMode),
+  baseRef: Schema.optional(GitRefName).annotate({
+    description: "Linked worktree only. Pin a branch or commit available in the target project.",
+  }),
   useWorktree: Schema.optional(Schema.Boolean),
 });
 export type PmDispatchBatchItem = typeof PmDispatchBatchItem.Type;

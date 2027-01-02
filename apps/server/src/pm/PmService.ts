@@ -91,6 +91,7 @@ export interface PmWorkerLaunchRequest {
   readonly providerInstanceId: ProviderInstanceId | null;
   readonly model: string | null;
   readonly runtimeMode: RuntimeMode | undefined;
+  readonly baseRef?: string | undefined;
   readonly useWorktree: boolean;
   readonly brief: WorkerContextBrief;
   readonly promptPack: WorkerBriefPromptPack;
@@ -394,8 +395,8 @@ export const make = Effect.fn("PmService.make")(function* (serviceOptions?: PmSe
     if (lister === undefined || hereEnvironmentId === undefined) {
       return yield* delegationsNotConfigured();
     }
-    const { tasks, total } = yield* lister(pmThreadId, workers, includeQuestions);
-    return boardDelegatedTasks({ tasks, total, hereEnvironmentId, workers });
+    const listed = yield* lister(pmThreadId, workers, includeQuestions);
+    return boardDelegatedTasks({ ...listed, hereEnvironmentId, workers });
   });
 
   const getBoardSnapshot: PmService["Service"]["getBoardSnapshot"] = Effect.fn(
@@ -427,7 +428,10 @@ export const make = Effect.fn("PmService.make")(function* (serviceOptions?: PmSe
       policy: config.policy,
       killSwitchActive: globalKillSwitch || config.killSwitchActive,
       delegatedTurnCount: config.delegatedTurnCount,
-      workers: workerRecords.map(toBoardWorkerSummary),
+      workers: workerRecords.map((record) => ({
+        ...toBoardWorkerSummary(record),
+        ...delegated?.workerActivity(record),
+      })),
       pendingQuestions,
       generatedAt,
       ...(delegated === undefined
@@ -495,7 +499,11 @@ export const make = Effect.fn("PmService.make")(function* (serviceOptions?: PmSe
           });
         } else {
           seenKeys.add(item.clientKey);
-          uniqueItems.push(item);
+          uniqueItems.push(
+            item.baseRef !== undefined && item.useWorktree === undefined
+              ? { ...item, useWorktree: true }
+              : item,
+          );
         }
       }
       const activeWorkerCount = existingWorkers.filter((worker) =>
@@ -587,6 +595,7 @@ export const make = Effect.fn("PmService.make")(function* (serviceOptions?: PmSe
           model: item.model ?? null,
           runtimeMode: item.runtimeMode,
           useWorktree: accepted.useWorktree,
+          ...(item.baseRef === undefined ? {} : { baseRef: item.baseRef }),
           brief: item.brief,
           promptPack,
           initializeWorker: Effect.fn("PmService.initializeWorker")(function* (threadId: ThreadId) {
