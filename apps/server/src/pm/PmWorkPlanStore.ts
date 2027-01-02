@@ -11,13 +11,16 @@ import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import { reviseWorkPlan } from "./pmWorkPlan.core.ts";
 
-export const decodePlan = Schema.decodeUnknownEffect(Schema.fromJsonString(PmWorkPlan));
+const planJson = Schema.fromJsonString(PmWorkPlan);
+export const decodePlan = Schema.decodeUnknownEffect(planJson);
+const encodePlan = Schema.encodeEffect(planJson);
+const isPlanError = Schema.is(PmWorkPlanError);
 const decodeSummaries = Schema.decodeUnknownEffect(
   Schema.Array(Schema.fromJsonString(PmWorkPlanSummary)),
 );
 
 export const failure = (cause: unknown) =>
-  cause instanceof PmWorkPlanError ? cause : new PmWorkPlanError({ reason: "storage" });
+  isPlanError(cause) ? cause : new PmWorkPlanError({ reason: "storage" });
 
 export const activePmThreads = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
@@ -96,11 +99,12 @@ export const make = Effect.gen(function* () {
           ? null
           : yield* read({ pmThreadId: input.pmThreadId, planId: input.planId });
       const next = reviseWorkPlan(input, previous, ids, updatedAt);
-      if (next instanceof PmWorkPlanError) return yield* next;
+      if (isPlanError(next)) return yield* next;
+      const snapshot = yield* encodePlan(next);
       const inserted = yield* sql`
       INSERT INTO pm_work_plan_revisions
         (pm_thread_id, plan_id, revision, command_id, request_hash, snapshot_json)
-      VALUES (${input.pmThreadId}, ${next.planId}, ${next.revision}, ${input.commandId}, ${requestHash}, ${JSON.stringify(next)})
+      VALUES (${input.pmThreadId}, ${next.planId}, ${next.revision}, ${input.commandId}, ${requestHash}, ${snapshot})
       ON CONFLICT DO NOTHING RETURNING revision
     `;
       if (!inserted.length) return yield* new PmWorkPlanError({ reason: "conflict" });

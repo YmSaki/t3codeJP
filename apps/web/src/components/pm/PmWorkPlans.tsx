@@ -20,6 +20,8 @@ import { useAtomCommand } from "~/state/use-atom-command";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 
+const isPlanInput = Schema.is(PmSaveWorkPlanInput);
+const isPlanError = Schema.is(PmWorkPlanError);
 const isEstimate = Schema.is(Schema.NullOr(PlannedMinutes));
 const stages = {
   unstarted: msg("Not started"),
@@ -242,32 +244,29 @@ function PlanEditor({
       attempt.current = { body, id: CommandId.make(randomUUID()) };
     const input: unknown = { ...draft, commandId: attempt.current.id };
     const invalid = gt`Check the required fields, package keys and stages.`;
-    if (!Schema.is(PmSaveWorkPlanInput)(input)) {
+    if (!isPlanInput(input)) {
       setError(invalid);
       return;
     }
     setBusy(true);
-    try {
-      const result = await save({ environmentId, input });
-      if (result._tag === "Success") {
-        close(result.value);
-        return;
-      }
-      const cause = squashAtomCommandFailure(result);
-      const reason = cause instanceof PmWorkPlanError ? cause.reason : null;
-      if (reason === "conflict") onConflict();
-      setError(
-        reason === "conflict"
-          ? gt`The plan changed. Cancel and reopen the latest revision.`
-          : reason === "dependency"
-            ? gt`Check for missing, withdrawn or circular dependencies.`
-            : reason === "invalid"
-              ? invalid
-              : gt`Could not save the plan. Retry or check your access.`,
-      );
-    } finally {
-      setBusy(false);
+    const result = await save({ environmentId, input });
+    setBusy(false);
+    if (result._tag === "Success") {
+      close(result.value);
+      return;
     }
+    const cause = squashAtomCommandFailure(result);
+    const reason = isPlanError(cause) ? cause.reason : null;
+    if (reason === "conflict") onConflict();
+    setError(
+      reason === "conflict"
+        ? gt`The plan changed. Cancel and reopen the latest revision.`
+        : reason === "dependency"
+          ? gt`Check for missing, withdrawn or circular dependencies.`
+          : reason === "invalid"
+            ? invalid
+            : gt`Could not save the plan. Retry or check your access.`,
+    );
   };
   return (
     <form
@@ -328,7 +327,7 @@ function PlanEditor({
               <label>
                 {gt`Depends on`}
                 <Input
-                  placeholder="WP1, WP2"
+                  placeholder="1, 2"
                   name={"dependencies" + i}
                   defaultValue={wp?.dependencies.join(", ")}
                 />
@@ -375,26 +374,28 @@ function PlanEditor({
             </fieldset>
           );
         })}
-        {error ? (
-          <p role="alert" className="text-destructive">
-            {error}
-          </p>
-        ) : null}
-        <div className="flex flex-wrap gap-2">
-          <Button
-            type="button"
-            size="xs"
-            variant="outline"
-            disabled={rows.length >= 256}
-            onClick={() => setRows([...rows, nextRow.current++])}
-          >{gt`Add work package`}</Button>
-          <Button
-            type="button"
-            size="xs"
-            variant="ghost"
-            onClick={() => close()}
-          >{gt`Cancel`}</Button>
-          <Button type="submit" size="xs">{gt`Save`}</Button>
+        <div className="sticky bottom-0 z-10 grid gap-2 border-t border-border bg-background py-2">
+          {error ? (
+            <p role="alert" className="text-destructive">
+              {error}
+            </p>
+          ) : null}
+          <div className="flex flex-wrap gap-2">
+            <Button
+              type="button"
+              size="xs"
+              variant="outline"
+              disabled={rows.length >= 256}
+              onClick={() => setRows([...rows, nextRow.current++])}
+            >{gt`Add work package`}</Button>
+            <Button
+              type="button"
+              size="xs"
+              variant="ghost"
+              onClick={() => close()}
+            >{gt`Cancel`}</Button>
+            <Button type="submit" size="xs">{gt`Save`}</Button>
+          </div>
         </div>
       </fieldset>
     </form>

@@ -1,5 +1,15 @@
-import { AuthOrchestrationReadScope, AuthOrchestrationOperateScope, type AuthSessionState } from "@t3tools/contracts/auth";
-import { CommandId, EnvironmentId, NodeId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import {
+  AuthOrchestrationReadScope,
+  AuthOrchestrationOperateScope,
+  type AuthSessionState,
+} from "@t3tools/contracts/auth";
+import {
+  CommandId,
+  EnvironmentId,
+  NodeId,
+  ProjectId,
+  ThreadId,
+} from "@t3tools/contracts/baseSchemas";
 import { WS_METHODS } from "@t3tools/contracts/rpc";
 import type {
   PmBoardDelegatedTask,
@@ -86,7 +96,7 @@ function createTestBoardAtoms() {
     const calls: Array<string> = [];
 
     const client = {
-      [WS_METHODS.pmSaveWorkPlan]: () => Effect.sync(()=>calls.push("save")) ,
+      [WS_METHODS.pmSaveWorkPlan]: () => Effect.sync(() => calls.push("save")),
       [WS_METHODS.pmGetBoard]: () =>
         Effect.sync(() => {
           boardReads += 1;
@@ -217,13 +227,31 @@ describe("createPmBoardEnvironmentAtoms", () => {
       );
       expect(AsyncResult.isSuccess(resetExit)).toBe(true);
       expect(calls).toEqual(["stopAll", "killSwitch:false"]);
-      const permission=atoms.saveWorkPlan.permissionAtom(envId);
+      const permission = atoms.saveWorkPlan.permissionAtom(envId);
       expect(registry.get(permission)).toBe(true);
-      registry.set(sessionsAtom(envId),AsyncResult.success({...grantedSession,permissions:[AuthOrchestrationReadScope]}));
+      registry.set(
+        sessionsAtom(envId),
+        AsyncResult.success({ ...grantedSession, permissions: [AuthOrchestrationReadScope] }),
+      );
       expect(registry.get(permission)).toBe(false);
-      const denied=yield* Effect.promise(()=>runAtomCommand(registry,atoms.saveWorkPlan,{
-        environmentId:envId,input:{pmThreadId,planId:null,expectedRevision:0,commandId:CommandId.make("blocked"),title:"Plan",packages:[]},
-      },{reportFailure:false}));
+      const denied = yield* Effect.promise(() =>
+        runAtomCommand(
+          registry,
+          atoms.saveWorkPlan,
+          {
+            environmentId: envId,
+            input: {
+              pmThreadId,
+              planId: null,
+              expectedRevision: 0,
+              commandId: CommandId.make("blocked"),
+              title: "Plan",
+              packages: [],
+            },
+          },
+          { reportFailure: false },
+        ),
+      );
       expect(AsyncResult.isFailure(denied)).toBe(true);
       expect(calls).not.toContain("save");
     }).pipe(Effect.scoped),

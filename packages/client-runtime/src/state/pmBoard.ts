@@ -46,13 +46,15 @@ export function createPmBoardEnvironmentAtoms<R, E>(
     });
 
   return {
-    workPlans,workPlan,
+    workPlans,
+    workPlan,
     saveWorkPlan: createEnvironmentRpcCommand(runtime, {
-      label:"environment-data:pm:save-plan",
-      tag:WS_METHODS.pmSaveWorkPlan,
-      onSuccess: ({environmentId,input},registry) => Effect.sync(()=>{
-        registry.refresh(workPlans({environmentId,input:{pmThreadId:input.pmThreadId}}));
-      }),
+      label: "environment-data:pm:save-plan",
+      tag: WS_METHODS.pmSaveWorkPlan,
+      onSuccess: ({ environmentId, input }, registry) =>
+        Effect.sync(() => {
+          registry.refresh(workPlans({ environmentId, input: { pmThreadId: input.pmThreadId } }));
+        }),
     }),
     board,
     /** Alias for board query used by callers enumerating worker rows. */
@@ -201,9 +203,13 @@ export function countActivePmWorkers(workers: ReadonlyArray<PmBoardWorkerSummary
 }
 export function selectPmWorkPlan(
   plans: readonly PmWorkPlanSummary[] | null,
-  selection: {readonly planId:string; readonly revision?:number} | null,
+  selection: { readonly planId: string; readonly revision?: number } | null,
 ) {
-  const current = selection ? plans?.find(plan => plan.planId === selection.planId) : plans?.[0];
+  const current = selection ? plans?.find((plan) => plan.planId === selection.planId) : plans?.[0];
   if (!current) return null;
-  return {pmThreadId:current.pmThreadId,planId:current.planId,revision:selection?.revision ?? current.revision};
+  return {
+    pmThreadId: current.pmThreadId,
+    planId: current.planId,
+    revision: selection?.revision ?? current.revision,
+  };
 }
