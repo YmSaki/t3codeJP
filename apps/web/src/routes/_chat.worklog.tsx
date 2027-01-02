@@ -602,7 +602,14 @@ function WorklogCalendarPage() {
                 key={selectedSlice.sliceId}
                 ref={detailRef}
                 block={selectedBlock}
-                direct={worklog.activeStatuses.some(env => env.environmentId === selectedBlock?.queriedEnvironmentId && env.isConnected && env.isLoaded && !env.peerSync && !env.error)}
+                direct={worklog.activeStatuses.some(
+                  (env) =>
+                    env.environmentId === selectedBlock?.queriedEnvironmentId &&
+                    env.isConnected &&
+                    env.isLoaded &&
+                    !env.peerSync &&
+                    !env.error,
+                )}
                 entries={worklog.merged.entries}
                 environmentLabels={environmentLabels}
                 slice={selectedSlice}

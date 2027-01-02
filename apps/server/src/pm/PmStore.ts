@@ -11,7 +11,10 @@ import {
   PmWorkerPolicy,
   PmWorkerStatus,
   ThreadRole,
-  type PmReadWorklog, type PmLinkWorklog, type PmWorklogSnapshot, type PmWorkPlanError,
+  type PmReadWorklog,
+  type PmLinkWorklog,
+  type PmWorklogSnapshot,
+  type PmWorkPlanError,
   WorkerContextBrief,
 } from "@t3tools/contracts/pm";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
@@ -141,7 +144,9 @@ export class PmStore extends Context.Service<
       threadId: ThreadId,
       active: boolean,
     ) => Effect.Effect<PmThreadConfigRecord, PmStoreError>;
-    readonly readWorklog: (input: PmReadWorklog) => Effect.Effect<PmWorklogSnapshot, PmWorkPlanError>;
+    readonly readWorklog: (
+      input: PmReadWorklog,
+    ) => Effect.Effect<PmWorklogSnapshot, PmWorkPlanError>;
     readonly linkWorklog: (input: PmLinkWorklog) => Effect.Effect<void, PmWorkPlanError>;
     readonly getGlobalKillSwitch: Effect.Effect<boolean, PmStoreError>;
     readonly setGlobalKillSwitch: (active: boolean) => Effect.Effect<boolean, PmStoreError>;

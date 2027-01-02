@@ -9,12 +9,18 @@ it("counts overlapping attempts once, including failed and cancelled work across
   ] as const;
   const now = Date.parse("2027-01-02T00:15:00Z");
   assert.deepStrictEqual(compareWorkPackageTime(runs, 20, now), {
-    actualMs: 22 * 60_000, differenceMs: 2 * 60_000, running: true,
+    actualMs: 22 * 60_000,
+    differenceMs: 2 * 60_000,
+    running: true,
   });
   assert.deepStrictEqual(compareWorkPackageTime(runs, null, now), {
-    actualMs: 22 * 60_000, differenceMs: null, running: true,
+    actualMs: 22 * 60_000,
+    differenceMs: null,
+    running: true,
   });
   assert.deepStrictEqual(compareWorkPackageTime([runs[0], runs[2]], 20, now), {
-    actualMs: 18 * 60_000, differenceMs: -2 * 60_000, running: false,
+    actualMs: 18 * 60_000,
+    differenceMs: -2 * 60_000,
+    running: false,
   });
 });

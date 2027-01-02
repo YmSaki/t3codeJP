@@ -39,23 +39,39 @@ export {
 } from "./worklogSelection.core.ts";
 
 export function worklogComparisonRows(
-  wp: NonNullable<PmWorklogSnapshot["runs"][number]["wp"]>, resolve: M,
+  wp: NonNullable<PmWorklogSnapshot["runs"][number]["wp"]>,
+  resolve: M,
 ) {
-  if (wp.withdrawn) return [{label: resolve(msg("Withdrawn")), value:""}];
+  if (wp.withdrawn) return [{ label: resolve(msg("Withdrawn")), value: "" }];
   const duration = (ms: number) => formatWholeSecondsDuration(ms, resolve);
   const rows = [
-    {label:resolve(msg("Planned")), value:wp.plannedMinutes === null ? resolve(msg("Not estimated")) : duration(wp.plannedMinutes * 60_000)},
-    {label:resolve(msg("Total active time")),value:duration(wp.actualMs)},
+    {
+      label: resolve(msg("Planned")),
+      value:
+        wp.plannedMinutes === null
+          ? resolve(msg("Not estimated"))
+          : duration(wp.plannedMinutes * 60_000),
+    },
+    { label: resolve(msg("Total active time")), value: duration(wp.actualMs) },
   ];
   if (wp.differenceMs !== null) {
-    const label = wp.differenceMs > 0 ? msg("Over estimate") : wp.running ? msg("Remaining") : wp.differenceMs === 0 ? msg("On estimate") : msg("Under estimate");
-    rows.push({label:resolve(label),value:duration(Math.abs(wp.differenceMs))});
+    const label =
+      wp.differenceMs > 0
+        ? msg("Over estimate")
+        : wp.running
+          ? msg("Remaining")
+          : wp.differenceMs === 0
+            ? msg("On estimate")
+            : msg("Under estimate");
+    rows.push({ label: resolve(label), value: duration(Math.abs(wp.differenceMs)) });
   }
   return rows;
 }
 
 export function worklogRunIds(entries: ReadonlyArray<WorklogCoreEntry>) {
-  return entries.flatMap((entry) => entry.source === "t3_run" && entry.runId ? [RunId.make(entry.runId)] : []);
+  return entries.flatMap((entry) =>
+    entry.source === "t3_run" && entry.runId ? [RunId.make(entry.runId)] : [],
+  );
 }
 
 export interface MergedWorklogViewModel {

@@ -167,7 +167,9 @@ export class PmService extends Context.Service<
   {
     readonly listWorkPlans: PmStore.PmStore["Service"]["listWorkPlans"];
     readonly getWorkPlan: PmStore.PmStore["Service"]["getWorkPlan"];
-    readonly saveWorkPlan: (input: PmSaveWorkPlanInput) => Effect.Effect<PmWorkPlan,PmWorkPlanError>;
+    readonly saveWorkPlan: (
+      input: PmSaveWorkPlanInput,
+    ) => Effect.Effect<PmWorkPlan, PmWorkPlanError>;
     readonly workerRegistrations: Stream.Stream<{
       readonly threadId: ThreadId;
       readonly environmentId: EnvironmentId;
@@ -704,22 +706,36 @@ export const make = Effect.fn("PmService.make")(function* (serviceOptions?: PmSe
     return updated;
   });
 
-  const saveWorkPlan = Effect.fn("PmService.saveWorkPlan")(function* (input:PmSaveWorkPlanInput) {
+  const saveWorkPlan = Effect.fn("PmService.saveWorkPlan")(function* (input: PmSaveWorkPlanInput) {
     const hash = NodeCrypto.createHash("sha256").update(stableStringify(input)).digest("hex");
-    const wpIds = yield* Effect.forEach(input.packages, wp => wp.wpId === null ? randomUuidV4 : Effect.succeed(wp.wpId));
-    return yield* store.saveWorkPlan(input,hash,{
-      planId: input.planId ?? (yield* randomUuidV4), wpIds,
-    },DateTime.formatIso(yield* DateTime.now));
+    const wpIds = yield* Effect.forEach(input.packages, (wp) =>
+      wp.wpId === null ? randomUuidV4 : Effect.succeed(wp.wpId),
+    );
+    return yield* store.saveWorkPlan(
+      input,
+      hash,
+      {
+        planId: input.planId ?? (yield* randomUuidV4),
+        wpIds,
+      },
+      DateTime.formatIso(yield* DateTime.now),
+    );
   });
 
-  const readWorklog: PmService["Service"]["readWorklog"] = Effect.fn("PmService.readWorklog")(function* (input) {
-    if (input.environmentId !== serviceOptions?.localEnvironmentId) return yield* new PmWorkPlanError({reason:"unavailable"});
-    return yield* store.readWorklog(input);
-  });
-  const linkWorklog: PmService["Service"]["linkWorklog"] = Effect.fn("PmService.linkWorklog")(function* (input) {
-    if (input.environmentId !== serviceOptions?.localEnvironmentId) return yield* new PmWorkPlanError({reason:"unavailable"});
-    yield* store.linkWorklog(input);
-  });
+  const readWorklog: PmService["Service"]["readWorklog"] = Effect.fn("PmService.readWorklog")(
+    function* (input) {
+      if (input.environmentId !== serviceOptions?.localEnvironmentId)
+        return yield* new PmWorkPlanError({ reason: "unavailable" });
+      return yield* store.readWorklog(input);
+    },
+  );
+  const linkWorklog: PmService["Service"]["linkWorklog"] = Effect.fn("PmService.linkWorklog")(
+    function* (input) {
+      if (input.environmentId !== serviceOptions?.localEnvironmentId)
+        return yield* new PmWorkPlanError({ reason: "unavailable" });
+      yield* store.linkWorklog(input);
+    },
+  );
 
   return PmService.of({
     listWorkPlans: store.listWorkPlans,

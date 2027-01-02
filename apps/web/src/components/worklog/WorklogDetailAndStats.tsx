@@ -305,7 +305,7 @@ export function WorklogBlockDetail({ ref, ...props }: WorklogBlockDetailProps) {
           <WorklogEstimates
             environmentId={EnvironmentId.make(environmentId)}
             direct={props.direct}
-            entries={getWorklogBlockEntries(props.entries,props.block)}
+            entries={getWorklogBlockEntries(props.entries, props.block)}
             timeZone={props.timeZone}
           />
         ) : null}

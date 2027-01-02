@@ -68,11 +68,13 @@ export function WorklogBlockSheet({
                   value={`${block.stats.inputTokens + block.stats.outputTokens}`}
                 />
               </View>
-              {block.queriedEnvironmentId && peerSync ? (
+              {block.queriedEnvironmentId ? (
                 <WorklogEstimates
                   entries={entries}
                   environmentId={EnvironmentId.make(block.queriedEnvironmentId)}
-                  cached={peerSync.some(status=>status.environmentId === block.queriedEnvironmentId)}
+                  cached={peerSync.some(
+                    (status) => status.environmentId === block.queriedEnvironmentId,
+                  )}
                 />
               ) : null}
               {block.summary ? (

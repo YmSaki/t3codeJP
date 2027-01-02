@@ -10,9 +10,9 @@ import {
 import type { WorklogEntryStatus } from "@t3tools/contracts/worklog";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
-import * as PmWorkPlanStore from "./PmWorkPlanStore.ts";
 import * as SqlClient from "effect/sql/SqlClient";
 
+import * as PmWorkPlanStore from "./PmWorkPlanStore.ts";
 import { compareWorkPackageTime } from "./pmWorklog.core.ts";
 
 interface Link {
@@ -23,7 +23,7 @@ interface Link {
   readonly wpId: string | null;
 }
 
-const choice = (plan: PmWorkPlan & {readonly pmTitle:string}, wp: PmWorkPackage) => ({
+const choice = (plan: PmWorkPlan & { readonly pmTitle: string }, wp: PmWorkPackage) => ({
   pmTitle: plan.pmTitle,
   pmThreadId: plan.pmThreadId,
   planId: plan.planId,
@@ -37,10 +37,12 @@ const choice = (plan: PmWorkPlan & {readonly pmTitle:string}, wp: PmWorkPackage)
 export const make = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
   const owners = yield* PmWorkPlanStore.activePmThreads;
-  const currentPlans = Effect.fn("PmStore.currentWorklogPlans")(function* (targets: readonly Pick<Link,"pmThreadId"|"planId">[] | null) {
-    const planIds = targets && [...new Set(targets.flatMap(t => t.planId ? [t.planId] : []))];
+  const currentPlans = Effect.fn("PmStore.currentWorklogPlans")(function* (
+    targets: readonly Pick<Link, "pmThreadId" | "planId">[] | null,
+  ) {
+    const planIds = targets && [...new Set(targets.flatMap((t) => (t.planId ? [t.planId] : [])))];
     if (planIds?.length === 0) return [];
-    const rows = yield* sql<{snapshot:string; pmTitle:string}>`
+    const rows = yield* sql<{ snapshot: string; pmTitle: string }>`
       SELECT r.snapshot_json AS snapshot, t.title AS "pmTitle" FROM pm_work_plan_revisions r
       JOIN (${owners}) c ON c.thread_id = r.pm_thread_id
       JOIN orchestration_v2_projection_threads t ON t.thread_id = c.thread_id
@@ -49,7 +51,11 @@ export const make = Effect.gen(function* () {
           WHERE pm_thread_id = r.pm_thread_id AND plan_id = r.plan_id)
       ORDER BY r.pm_thread_id, r.plan_id
     `;
-    return yield* Effect.forEach(rows, row=>PmWorkPlanStore.decodePlan(row.snapshot).pipe(Effect.map(plan=>({...plan,pmTitle:row.pmTitle}))));
+    return yield* Effect.forEach(rows, (row) =>
+      PmWorkPlanStore.decodePlan(row.snapshot).pipe(
+        Effect.map((plan) => ({ ...plan, pmTitle: row.pmTitle })),
+      ),
+    );
   });
   const localLinks = (runIds: readonly RunId[]) =>
     sql<Link>`
@@ -57,70 +63,100 @@ export const make = Effect.gen(function* () {
         l.pm_thread_id AS "pmThreadId", l.plan_id AS "planId", l.wp_id AS "wpId"
       FROM agent_worklog_entries e
       LEFT JOIN pm_worklog_links l ON l.run_id = e.run_id
-      WHERE e.source = 't3_run' AND e.source_key IN ${sql.in(runIds.map(id => `t3_run:${id}`))}
+      WHERE e.source = 't3_run' AND e.source_key IN ${sql.in(runIds.map((id) => `t3_run:${id}`))}
     `;
 
-  const readWorklog = Effect.fn("PmStore.readWorklog")(function* (input: PmReadWorklog) {
-    const links = yield* localLinks(input.runIds);
-    const plans = yield* currentPlans(input.includeChoices ? null : links);
-    const choices = input.includeChoices
-      ? plans.flatMap(plan => plan.packages.filter(wp => !wp.withdrawn).map(wp => choice(plan, wp)))
-      : [];
-    const now = yield* Clock.currentTimeMillis;
-    type Run = PmWorklogSnapshot["runs"][number];
-    const runs: Run[] = [];
-    const totals = new Map<PmWorkPackage, Run["wp"]>();
-    for (const link of links) {
-      const { runId, version } = link;
-      if (link.wpId === null) {
-        runs.push({ runId, version, wp: null });
-        continue;
-      }
-      const plan = plans.find(p => p.planId === link.planId && p.pmThreadId === link.pmThreadId);
-      const wp = plan?.packages.find(p => p.wpId === link.wpId);
-      if (!plan || !wp) continue;
-      if (wp.withdrawn) {
-        runs.push({runId, version, wp: {...choice(plan,wp),withdrawn:true}});
-        continue;
-      }
-      let summary = totals.get(wp);
-      if (!summary) {
-        const intervals = yield* sql<{startedAt:string; endedAt:string; status:WorklogEntryStatus}>`
+  const readWorklog = Effect.fn("PmStore.readWorklog")(
+    function* (input: PmReadWorklog) {
+      const links = yield* localLinks(input.runIds);
+      const plans = yield* currentPlans(input.includeChoices ? null : links);
+      const choices = input.includeChoices
+        ? plans.flatMap((plan) =>
+            plan.packages.filter((wp) => !wp.withdrawn).map((wp) => choice(plan, wp)),
+          )
+        : [];
+      const now = yield* Clock.currentTimeMillis;
+      type Run = PmWorklogSnapshot["runs"][number];
+      const runs: Run[] = [];
+      const totals = new Map<PmWorkPackage, Run["wp"]>();
+      for (const link of links) {
+        const { runId, version } = link;
+        if (link.wpId === null) {
+          runs.push({ runId, version, wp: null });
+          continue;
+        }
+        const plan = plans.find(
+          (p) => p.planId === link.planId && p.pmThreadId === link.pmThreadId,
+        );
+        const wp = plan?.packages.find((p) => p.wpId === link.wpId);
+        if (!plan || !wp) continue;
+        if (wp.withdrawn) {
+          runs.push({ runId, version, wp: { ...choice(plan, wp), withdrawn: true } });
+          continue;
+        }
+        let summary = totals.get(wp);
+        if (!summary) {
+          const intervals = yield* sql<{
+            startedAt: string;
+            endedAt: string;
+            status: WorklogEntryStatus;
+          }>`
           SELECT e.started_at AS "startedAt", e.ended_at AS "endedAt", e.status
           FROM pm_worklog_links l
           JOIN agent_worklog_entries e ON e.source_key = 't3_run:' || l.run_id
           WHERE l.pm_thread_id = ${plan.pmThreadId} AND l.plan_id = ${plan.planId}
             AND l.wp_id = ${wp.wpId} AND e.source = 't3_run'
         `;
-        const plannedMinutes = wp.plannedMinutes ?? null;
-        summary = { ...choice(plan, wp), withdrawn:false, plannedMinutes, ...compareWorkPackageTime(intervals, plannedMinutes, now) };
-        totals.set(wp,summary);
+          const plannedMinutes = wp.plannedMinutes ?? null;
+          summary = {
+            ...choice(plan, wp),
+            withdrawn: false,
+            plannedMinutes,
+            ...compareWorkPackageTime(intervals, plannedMinutes, now),
+          };
+          totals.set(wp, summary);
+        }
+        runs.push({ runId, version, wp: summary });
       }
-      runs.push({runId,version,wp:summary});
-    }
-    return { choices, runs };
-  }, sql.withTransaction, Effect.mapError(() => new PmWorkPlanError({ reason: "storage" })));
+      return { choices, runs };
+    },
+    sql.withTransaction,
+    Effect.mapError(() => new PmWorkPlanError({ reason: "storage" })),
+  );
 
-  const linkWorklog = Effect.fn("PmStore.linkWorklog")(function* (input: PmLinkWorklog) {
-    const {runId, expectedVersion, target, unlink} = input;
-    const [link] = yield* localLinks([runId]);
-    if (!link) return yield* new PmWorkPlanError({reason:"unavailable"});
-    const plan = (yield* currentPlans([target])).find(p=>p.pmThreadId===target.pmThreadId && p.planId===target.planId);
-    const wp = plan?.packages.find(p => p.wpId === target.wpId);
-    if (!plan || !wp || (wp.withdrawn && !unlink)) return yield* new PmWorkPlanError({reason:"unavailable"});
-    const same = link.pmThreadId === target.pmThreadId && link.planId === target.planId && link.wpId === target.wpId;
-    if (plan.revision !== target.revision) return yield* new PmWorkPlanError({reason:"conflict"});
-    if (link.version === expectedVersion + 1 && (unlink ? link.wpId === null : same)) return;
-    if (link.version !== expectedVersion || (unlink ? !same : link.wpId !== null)) {
-      return yield* new PmWorkPlanError({reason:"conflict"});
-    }
-    yield* sql`
+  const linkWorklog = Effect.fn("PmStore.linkWorklog")(
+    function* (input: PmLinkWorklog) {
+      const { runId, expectedVersion, target, unlink } = input;
+      const [link] = yield* localLinks([runId]);
+      if (!link) return yield* new PmWorkPlanError({ reason: "unavailable" });
+      const plan = (yield* currentPlans([target])).find(
+        (p) => p.pmThreadId === target.pmThreadId && p.planId === target.planId,
+      );
+      const wp = plan?.packages.find((p) => p.wpId === target.wpId);
+      if (!plan || !wp || (wp.withdrawn && !unlink))
+        return yield* new PmWorkPlanError({ reason: "unavailable" });
+      const same =
+        link.pmThreadId === target.pmThreadId &&
+        link.planId === target.planId &&
+        link.wpId === target.wpId;
+      if (plan.revision !== target.revision)
+        return yield* new PmWorkPlanError({ reason: "conflict" });
+      if (link.version === expectedVersion + 1 && (unlink ? link.wpId === null : same)) return;
+      if (link.version !== expectedVersion || (unlink ? !same : link.wpId !== null)) {
+        return yield* new PmWorkPlanError({ reason: "conflict" });
+      }
+      yield* sql`
       INSERT INTO pm_worklog_links(run_id, version, pm_thread_id, plan_id, wp_id)
-      VALUES (${runId}, ${expectedVersion+1}, ${unlink?null:target.pmThreadId}, ${unlink?null:target.planId}, ${unlink?null:target.wpId})
+      VALUES (${runId}, ${expectedVersion + 1}, ${unlink ? null : target.pmThreadId}, ${unlink ? null : target.planId}, ${unlink ? null : target.wpId})
       ON CONFLICT(run_id) DO UPDATE SET version=excluded.version, pm_thread_id=excluded.pm_thread_id,
         plan_id=excluded.plan_id, wp_id=excluded.wp_id
     `;
-  }, sql.withTransaction, Effect.mapError(error => error instanceof PmWorkPlanError ? error : new PmWorkPlanError({reason:"storage"})));
+    },
+    sql.withTransaction,
+    Effect.mapError((error) =>
+      error instanceof PmWorkPlanError ? error : new PmWorkPlanError({ reason: "storage" }),
+    ),
+  );
 
-  return {readWorklog,linkWorklog};
+  return { readWorklog, linkWorklog };
 });

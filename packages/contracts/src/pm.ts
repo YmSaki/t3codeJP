@@ -245,13 +245,22 @@ export class PmDispatchError extends Schema.TaggedError<PmDispatchError>()("PmDi
   }
 }
 export const PmWorkStage = Schema.Literals([
-  "unstarted", "preparing", "implementing", "published", "review", "fixing", "merged", "closed",
+  "unstarted",
+  "preparing",
+  "implementing",
+  "published",
+  "review",
+  "fixing",
+  "merged",
+  "closed",
 ]);
 export type PmWorkStage = typeof PmWorkStage.Type;
 
 const planText = TrimmedNonEmptyString.check(Schema.isMaxLength(4096));
 const planKey = TrimmedNonEmptyString.check(Schema.isMaxLength(128));
-export const PlannedMinutes = PositiveInt.check(Schema.isLessThanOrEqualTo(Math.floor(Number.MAX_SAFE_INTEGER / 60_000)));
+export const PlannedMinutes = PositiveInt.check(
+  Schema.isLessThanOrEqualTo(Math.floor(Number.MAX_SAFE_INTEGER / 60_000)),
+);
 const workPackageFields = {
   key: planKey.check(Schema.isPattern(/^[^,]+$/u)),
   plannedMinutes: Schema.optionalKey(Schema.NullOr(PlannedMinutes)),
@@ -274,9 +283,12 @@ export const PmSaveWorkPlanInput = Schema.Struct({
   planId: Schema.NullOr(planKey),
   expectedRevision: NonNegativeInt,
   title: planText,
-  packages: Schema.Array(Schema.Struct({
-    wpId: Schema.NullOr(planKey), ...workPackageFields,
-  })).check(Schema.isMinLength(1), Schema.isMaxLength(256)),
+  packages: Schema.Array(
+    Schema.Struct({
+      wpId: Schema.NullOr(planKey),
+      ...workPackageFields,
+    }),
+  ).check(Schema.isMinLength(1), Schema.isMaxLength(256)),
 });
 export type PmSaveWorkPlanInput = typeof PmSaveWorkPlanInput.Type;
 
@@ -294,7 +306,7 @@ export const PmWorkPlanSummary = Schema.Struct({
   updatedAt: IsoDateTime,
   title: planText,
   total: NonNegativeInt,
-  counts: Schema.Array(Schema.Struct({stage: PmWorkStage, count: PositiveInt})),
+  counts: Schema.Array(Schema.Struct({ stage: PmWorkStage, count: PositiveInt })),
 });
 export type PmWorkPlanSummary = typeof PmWorkPlanSummary.Type;
 export const PmWorkPlan = Schema.Struct({
@@ -339,19 +351,24 @@ export type PmLinkWorklog = typeof PmLinkWorklog.Type;
 
 export const PmWorklogSnapshot = Schema.Struct({
   choices: Schema.Array(PmWorklogChoice),
-  runs: Schema.Array(Schema.Struct({
-    runId: RunId,
-    version: NonNegativeInt,
-    wp: Schema.NullOr(Schema.Union([
-      Schema.Struct({...PmWorklogChoice.fields, withdrawn: Schema.Literal(true)}),
-      Schema.Struct({
-      ...PmWorklogChoice.fields,
-      withdrawn: Schema.Literal(false),
-      plannedMinutes: Schema.NullOr(PlannedMinutes),
-      actualMs: NonNegativeInt,
-      differenceMs: Schema.NullOr(Schema.Int),
-      running: Schema.Boolean,
-    })])),
-  })),
+  runs: Schema.Array(
+    Schema.Struct({
+      runId: RunId,
+      version: NonNegativeInt,
+      wp: Schema.NullOr(
+        Schema.Union([
+          Schema.Struct({ ...PmWorklogChoice.fields, withdrawn: Schema.Literal(true) }),
+          Schema.Struct({
+            ...PmWorklogChoice.fields,
+            withdrawn: Schema.Literal(false),
+            plannedMinutes: Schema.NullOr(PlannedMinutes),
+            actualMs: NonNegativeInt,
+            differenceMs: Schema.NullOr(Schema.Int),
+            running: Schema.Boolean,
+          }),
+        ]),
+      ),
+    }),
+  ),
 });
 export type PmWorklogSnapshot = typeof PmWorklogSnapshot.Type;

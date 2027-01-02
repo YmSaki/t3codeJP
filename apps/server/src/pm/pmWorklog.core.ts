@@ -6,10 +6,12 @@ export function compareWorkPackageTime(
   plannedMinutes: number | null,
   nowMs: number,
 ) {
-  const actualMs = calculateMergedIntervalDurationMs(runs.map((run) => ({
-    startMs: Date.parse(run.startedAt),
-    endMs: run.status === "running" ? nowMs : Date.parse(run.endedAt),
-  })));
+  const actualMs = calculateMergedIntervalDurationMs(
+    runs.map((run) => ({
+      startMs: Date.parse(run.startedAt),
+      endMs: run.status === "running" ? nowMs : Date.parse(run.endedAt),
+    })),
+  );
   return {
     actualMs,
     differenceMs: plannedMinutes === null ? null : actualMs - plannedMinutes * 60_000,

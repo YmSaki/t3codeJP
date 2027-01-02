@@ -1,5 +1,5 @@
 import { selectPmWorkPlan } from "@t3tools/client-runtime/state/pmBoard";
-import type { EnvironmentId,ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { PmWorkStage } from "@t3tools/contracts/pm";
 import { msg, useGT, useMessages } from "gt-react-native";
 import { useState } from "react";
@@ -20,42 +20,115 @@ const stages = {
   fixing: msg("Revising"),
   merged: msg("Merged"),
   closed: msg("Closed without merge"),
-} satisfies Record<PmWorkStage,string>;
+} satisfies Record<PmWorkStage, string>;
 
-export function PmWorkPlans({environmentId,pmThreadId}:{environmentId:EnvironmentId;pmThreadId:ThreadId}){
-  const gt=useGT();
-  const m=useMessages();
-  const estimates=useEnvironmentServerConfig(environmentId)?.environment.capabilities.pmWorklog === true;
-  const [selection,select]=useState<{planId:string;revision?:number}|null>(null);
-  const plans=useEnvironmentQuery(pmBoardEnvironment.workPlans({environmentId,input:{pmThreadId}}));
-  const input=selectPmWorkPlan(plans.data,selection);
-  const detail=useEnvironmentQuery(input ? pmBoardEnvironment.workPlan({environmentId,input}) : null);
-  const plan=detail.data;
-  const latest=plans.data?.find(row=>row.planId===input?.planId);
-  if(plans.error || detail.error)return <View className="gap-2"><Text>{gt`Could not load work plans.`}</Text>
-    <Button label={gt`Retry`} size="compact" onPress={()=>{plans.refresh();detail.refresh();}}/></View>;
-  if(!plans.data?.length)return null;
-  return <View className="gap-2">
-    <Text className="font-t3-bold text-sm text-foreground">{gt`Work plans`}</Text>
-    <Text className="text-xs text-muted-foreground">{gt`Progress is recorded manually.`}</Text>
-    {plans.data.map(row=><View key={row.planId} className="gap-1">
-      <Button size="compact" label={row.title+" · "+gt`Work packages`+" "+row.total} onPress={()=>select({planId:row.planId})}/>
-      <Text className="text-xs text-muted-foreground">{row.counts.map(({stage,count})=>m(stages[stage])+" "+count).join(" · ")}</Text>
-    </View>)}
-    {plan && latest ? <>
-      <Text className="font-t3-bold text-sm text-foreground">{plan.title} · {gt`Revision`} {plan.revision} / {latest.revision}</Text>
-      <View className="flex-row flex-wrap gap-2">
-        {plan.revision>1?<Button size="compact" label={gt`Previous`} onPress={()=>select({planId:plan.planId,revision:plan.revision-1})}/>:null}
-        {plan.revision!==latest.revision?<Button size="compact" label={gt`Latest`} onPress={()=>select({planId:plan.planId})}/>:null}
+export function PmWorkPlans({
+  environmentId,
+  pmThreadId,
+}: {
+  environmentId: EnvironmentId;
+  pmThreadId: ThreadId;
+}) {
+  const gt = useGT();
+  const m = useMessages();
+  const estimates =
+    useEnvironmentServerConfig(environmentId)?.environment.capabilities.pmWorklog === true;
+  const [selection, select] = useState<{ planId: string; revision?: number } | null>(null);
+  const plans = useEnvironmentQuery(
+    pmBoardEnvironment.workPlans({ environmentId, input: { pmThreadId } }),
+  );
+  const input = selectPmWorkPlan(plans.data, selection);
+  const detail = useEnvironmentQuery(
+    input ? pmBoardEnvironment.workPlan({ environmentId, input }) : null,
+  );
+  const plan = detail.data;
+  const latest = plans.data?.find((row) => row.planId === input?.planId);
+  if (plans.error || detail.error)
+    return (
+      <View className="gap-2">
+        <Text>{gt`Could not load work plans.`}</Text>
+        <Button
+          label={gt`Retry`}
+          size="compact"
+          onPress={() => {
+            plans.refresh();
+            detail.refresh();
+          }}
+        />
       </View>
-      {plan.packages.map(wp=><View key={wp.wpId} className="gap-1 rounded-xl border border-border bg-card p-3">
-        <Text className="font-t3-bold text-sm text-foreground">{[...wp.path,wp.key+" "+wp.title].join(" / ")}</Text>
-        <Text className="text-sm text-foreground">{[wp.withdrawn?gt`Withdrawn`:m(stages[wp.stage]),wp.issues.join(", "),wp.waiting].filter(Boolean).join(" · ")}</Text>
-        <Text className="text-xs text-muted-foreground">{gt`Requirement`} · {wp.requirement}</Text>
-        {estimates ? <Text className="text-xs text-muted-foreground">{gt`Planned minutes`} · {wp.plannedMinutes ?? gt`Not estimated`}</Text> : null}
-        <Text className="text-xs text-muted-foreground">{gt`Specification`} · {wp.specification}</Text>
-        {wp.dependencies.length?<Text className="text-xs text-muted-foreground">{gt`Depends on`} · {wp.dependencies.join(", ")}</Text>:null}
-      </View>)}
-    </>:null}
-  </View>;
+    );
+  if (!plans.data?.length) return null;
+  return (
+    <View className="gap-2">
+      <Text className="font-t3-bold text-sm text-foreground">{gt`Work plans`}</Text>
+      <Text className="text-xs text-muted-foreground">{gt`Progress is recorded manually.`}</Text>
+      {plans.data.map((row) => (
+        <View key={row.planId} className="gap-1">
+          <Button
+            size="compact"
+            label={row.title + " · " + gt`Work packages` + " " + row.total}
+            onPress={() => select({ planId: row.planId })}
+          />
+          <Text className="text-xs text-muted-foreground">
+            {row.counts.map(({ stage, count }) => m(stages[stage]) + " " + count).join(" · ")}
+          </Text>
+        </View>
+      ))}
+      {plan && latest ? (
+        <>
+          <Text className="font-t3-bold text-sm text-foreground">
+            {plan.title} · {gt`Revision`} {plan.revision} / {latest.revision}
+          </Text>
+          <View className="flex-row flex-wrap gap-2">
+            {plan.revision > 1 ? (
+              <Button
+                size="compact"
+                label={gt`Previous`}
+                onPress={() => select({ planId: plan.planId, revision: plan.revision - 1 })}
+              />
+            ) : null}
+            {plan.revision !== latest.revision ? (
+              <Button
+                size="compact"
+                label={gt`Latest`}
+                onPress={() => select({ planId: plan.planId })}
+              />
+            ) : null}
+          </View>
+          {plan.packages.map((wp) => (
+            <View key={wp.wpId} className="gap-1 rounded-xl border border-border bg-card p-3">
+              <Text className="font-t3-bold text-sm text-foreground">
+                {[...wp.path, wp.key + " " + wp.title].join(" / ")}
+              </Text>
+              <Text className="text-sm text-foreground">
+                {[
+                  wp.withdrawn ? gt`Withdrawn` : m(stages[wp.stage]),
+                  wp.issues.join(", "),
+                  wp.waiting,
+                ]
+                  .filter(Boolean)
+                  .join(" · ")}
+              </Text>
+              <Text className="text-xs text-muted-foreground">
+                {gt`Requirement`} · {wp.requirement}
+              </Text>
+              {estimates ? (
+                <Text className="text-xs text-muted-foreground">
+                  {gt`Planned minutes`} · {wp.plannedMinutes ?? gt`Not estimated`}
+                </Text>
+              ) : null}
+              <Text className="text-xs text-muted-foreground">
+                {gt`Specification`} · {wp.specification}
+              </Text>
+              {wp.dependencies.length ? (
+                <Text className="text-xs text-muted-foreground">
+                  {gt`Depends on`} · {wp.dependencies.join(", ")}
+                </Text>
+              ) : null}
+            </View>
+          ))}
+        </>
+      ) : null}
+    </View>
+  );
 }
