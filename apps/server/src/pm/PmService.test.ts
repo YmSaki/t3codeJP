@@ -1300,10 +1300,39 @@ it.effect(
         pmThreadId: otherPmThreadId,
         actualMs: 1_200_000,
       });
+      const release = { ...link, expectedVersion: 3, target: null, unlink: true };
+      yield* Effect.flip(pm.linkWorklog(release));
       yield* pm.setThreadRole({ threadId: otherPmThreadId, role: "standard" });
       expect(yield* pm.readWorklog(read)).toEqual({ choices: [], runs: [] });
+      yield* Effect.flip(pm.linkWorklog(release));
       yield* Effect.flip(
         pm.linkWorklog({ ...link, target: other, expectedVersion: 3, unlink: true }),
       );
+      yield* pm.setThreadRole({ threadId: otherPmThreadId, role: "pm" });
+      yield* sql`UPDATE orchestration_v2_projection_threads SET deleted_at='deleted'
+        WHERE thread_id=${otherPmThreadId}`;
+      expect(yield* pm.readWorklog(read)).toEqual({
+        choices: [],
+        runs: [{ runId, version: 3, wp: "ownerDeleted" }],
+      });
+      yield* Effect.flip(pm.linkWorklog({ ...release, environmentId: peer }));
+      yield* Effect.flip(pm.linkWorklog({ ...release, expectedVersion: 1 }));
+      yield* Effect.flip(pm.linkWorklog({ ...release, unlink: false }));
+      yield* Effect.flip(pm.linkWorklog({ ...release, target: other }));
+      yield* sql`UPDATE orchestration_v2_projection_threads SET deleted_at=NULL
+        WHERE thread_id=${otherPmThreadId}`;
+      yield* Effect.flip(pm.linkWorklog(release));
+      yield* sql`UPDATE orchestration_v2_projection_threads SET deleted_at='deleted'
+        WHERE thread_id=${otherPmThreadId}`;
+      yield* pm.linkWorklog(release);
+      yield* pm.linkWorklog(release);
+      expect((yield* pm.readWorklog(read)).runs).toEqual([{ runId, version: 4, wp: null }]);
+      yield* revise(5, 20);
+      yield* pm.linkWorklog({ ...link, target: { ...target, revision: 6 }, expectedVersion: 4 });
+      yield* Effect.flip(pm.linkWorklog(release));
+      expect((yield* pm.readWorklog(read)).runs[0]).toMatchObject({
+        version: 5,
+        wp: { pmThreadId, plannedMinutes: 20, actualMs: 1_800_000 },
+      });
     }).pipe(Effect.provide(makeTestLayer({ localEnvironmentId: envLocal }))),
 );

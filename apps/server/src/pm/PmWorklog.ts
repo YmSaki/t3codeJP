@@ -18,6 +18,7 @@ import { compareWorkPackageTime } from "./pmWorklog.core.ts";
 interface Link {
   readonly runId: RunId;
   readonly version: number;
+  readonly ownerDeleted: number;
   readonly pmThreadId: ThreadId | null;
   readonly planId: string | null;
   readonly wpId: string | null;
@@ -60,7 +61,12 @@ export const make = Effect.gen(function* () {
   const localLinks = (runIds: readonly RunId[]) =>
     sql<Link>`
       SELECT e.run_id AS "runId", coalesce(l.version,0) AS version,
-        l.pm_thread_id AS "pmThreadId", l.plan_id AS "planId", l.wp_id AS "wpId"
+        l.pm_thread_id AS "pmThreadId", l.plan_id AS "planId", l.wp_id AS "wpId",
+        EXISTS (
+          SELECT 1 FROM orchestration_v2_projection_threads t
+          JOIN pm_thread_configs c ON c.thread_id = t.thread_id
+          WHERE t.thread_id = l.pm_thread_id AND t.deleted_at IS NOT NULL AND c.role = 'pm'
+        ) AS "ownerDeleted"
       FROM agent_worklog_entries e
       LEFT JOIN pm_worklog_links l ON l.run_id = e.run_id
       WHERE e.source = 't3_run' AND e.source_key IN ${sql.in(runIds.map((id) => `t3_run:${id}`))}
@@ -83,6 +89,10 @@ export const make = Effect.gen(function* () {
         const { runId, version } = link;
         if (link.wpId === null) {
           runs.push({ runId, version, wp: null });
+          continue;
+        }
+        if (link.ownerDeleted) {
+          runs.push({ runId, version, wp: "ownerDeleted" });
           continue;
         }
         const plan = plans.find(
@@ -129,25 +139,33 @@ export const make = Effect.gen(function* () {
       const { runId, expectedVersion, target, unlink } = input;
       const [link] = yield* localLinks([runId]);
       if (!link) return yield* new PmWorkPlanError({ reason: "unavailable" });
-      const plan = (yield* currentPlans([target])).find(
-        (p) => p.pmThreadId === target.pmThreadId && p.planId === target.planId,
-      );
-      const wp = plan?.packages.find((p) => p.wpId === target.wpId);
-      if (!plan || !wp || (wp.withdrawn && !unlink))
-        return yield* new PmWorkPlanError({ reason: "unavailable" });
-      const same =
-        link.pmThreadId === target.pmThreadId &&
-        link.planId === target.planId &&
-        link.wpId === target.wpId;
-      if (plan.revision !== target.revision)
-        return yield* new PmWorkPlanError({ reason: "conflict" });
-      if (link.version === expectedVersion + 1 && (unlink ? link.wpId === null : same)) return;
-      if (link.version !== expectedVersion || (unlink ? !same : link.wpId !== null)) {
-        return yield* new PmWorkPlanError({ reason: "conflict" });
+      if (target === null) {
+        if (!unlink) return yield* new PmWorkPlanError({ reason: "invalid" });
+        if (link.version === expectedVersion + 1 && link.wpId === null) return;
+        if (!link.ownerDeleted) return yield* new PmWorkPlanError({ reason: "unavailable" });
+      } else {
+        const plan = (yield* currentPlans([target])).find(
+          (p) => p.pmThreadId === target.pmThreadId && p.planId === target.planId,
+        );
+        const wp = plan?.packages.find((p) => p.wpId === target.wpId);
+        if (!plan || !wp || (wp.withdrawn && !unlink))
+          return yield* new PmWorkPlanError({ reason: "unavailable" });
+        const same =
+          link.pmThreadId === target.pmThreadId &&
+          link.planId === target.planId &&
+          link.wpId === target.wpId;
+        if (plan.revision !== target.revision)
+          return yield* new PmWorkPlanError({ reason: "conflict" });
+        if (link.version === expectedVersion + 1 && (unlink ? link.wpId === null : same)) return;
+        if (unlink ? !same : link.wpId !== null)
+          return yield* new PmWorkPlanError({ reason: "conflict" });
       }
+      if (link.version !== expectedVersion)
+        return yield* new PmWorkPlanError({ reason: "conflict" });
+      const next = unlink ? null : target;
       yield* sql`
       INSERT INTO pm_worklog_links(run_id, version, pm_thread_id, plan_id, wp_id)
-      VALUES (${runId}, ${expectedVersion + 1}, ${unlink ? null : target.pmThreadId}, ${unlink ? null : target.planId}, ${unlink ? null : target.wpId})
+      VALUES (${runId}, ${expectedVersion + 1}, ${next?.pmThreadId ?? null}, ${next?.planId ?? null}, ${next?.wpId ?? null})
       ON CONFLICT(run_id) DO UPDATE SET version=excluded.version, pm_thread_id=excluded.pm_thread_id,
         plan_id=excluded.plan_id, wp_id=excluded.wp_id
     `;

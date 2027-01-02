@@ -344,7 +344,7 @@ export const PmLinkWorklog = Schema.Struct({
   environmentId: EnvironmentId,
   runId: RunId,
   expectedVersion: NonNegativeInt,
-  target: PmWorklogTarget,
+  target: Schema.NullOr(PmWorklogTarget),
   unlink: Schema.Boolean,
 });
 export type PmLinkWorklog = typeof PmLinkWorklog.Type;
@@ -357,6 +357,7 @@ export const PmWorklogSnapshot = Schema.Struct({
       version: NonNegativeInt,
       wp: Schema.NullOr(
         Schema.Union([
+          Schema.Literal("ownerDeleted"),
           Schema.Struct({ ...PmWorklogChoice.fields, withdrawn: Schema.Literal(true) }),
           Schema.Struct({
             ...PmWorklogChoice.fields,

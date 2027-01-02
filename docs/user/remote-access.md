@@ -632,7 +632,8 @@ Connect directly to the machine that owns the plan and the runs. On web or
 desktop, enter a whole number of minutes in the PM plan and save it. Clear the
 field to remove the estimate. In Worklog, open a block and choose **Link run**
 for each T3 run that belongs to the work package. To correct a link, unlink
-the run first.
+the run first. If the PM thread has been deleted, you can still unlink its
+runs from Worklog and assign them to another work package.
 
 Worklog on web, desktop and mobile compares the current estimate with all
 linked runs, including attempts that failed or were cancelled. Overlapping

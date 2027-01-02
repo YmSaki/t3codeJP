@@ -39,7 +39,7 @@ export {
 } from "./worklogSelection.core.ts";
 
 export function worklogComparisonRows(
-  wp: NonNullable<PmWorklogSnapshot["runs"][number]["wp"]>,
+  wp: Exclude<PmWorklogSnapshot["runs"][number]["wp"], null | "ownerDeleted">,
   resolve: M,
 ) {
   if (wp.withdrawn) return [{ label: resolve(msg("Withdrawn")), value: "" }];

@@ -76,10 +76,9 @@ function Comparisons({
   async function update(
     runId: RunId,
     expectedVersion: number,
-    wp: PmWorklogTarget,
+    wp: PmWorklogTarget | null,
     unlink: boolean,
   ) {
-    const { pmThreadId, planId, wpId, revision } = wp;
     setSaving(true);
     setFailed(false);
     const result = await save({
@@ -88,7 +87,9 @@ function Comparisons({
         environmentId,
         runId,
         expectedVersion,
-        target: { pmThreadId, planId, wpId, revision },
+        target: wp
+          ? { pmThreadId: wp.pmThreadId, planId: wp.planId, wpId: wp.wpId, revision: wp.revision }
+          : null,
         unlink,
       },
     });
@@ -120,21 +121,29 @@ function Comparisons({
               <p>{query.isPending ? gt`Loading…` : gt`Estimate unavailable`}</p>
             ) : wp ? (
               <>
-                <p className="font-medium break-words">
-                  {wp.pmTitle} · {wp.planTitle} · {wp.key} {wp.title}
-                </p>
-                {worklogComparisonRows(wp, m).map((row) => (
-                  <div key={row.label} className="flex justify-between gap-2 tabular-nums">
-                    <span className="text-muted-foreground">{row.label}</span>
-                    <span>{row.value}</span>
-                  </div>
-                ))}
+                {wp === "ownerDeleted" ? (
+                  <p>{gt`Linked to a deleted PM thread`}</p>
+                ) : (
+                  <>
+                    <p className="font-medium break-words">
+                      {wp.pmTitle} · {wp.planTitle} · {wp.key} {wp.title}
+                    </p>
+                    {worklogComparisonRows(wp, m).map((row) => (
+                      <div key={row.label} className="flex justify-between gap-2 tabular-nums">
+                        <span className="text-muted-foreground">{row.label}</span>
+                        <span>{row.value}</span>
+                      </div>
+                    ))}
+                  </>
+                )}
                 {canEdit && (
                   <Button
                     size="sm"
                     variant="outline"
                     disabled={saving}
-                    onClick={() => void update(runId, run.version, wp, true)}
+                    onClick={() =>
+                      void update(runId, run.version, wp === "ownerDeleted" ? null : wp, true)
+                    }
                   >{gt`Unlink run`}</Button>
                 )}
               </>

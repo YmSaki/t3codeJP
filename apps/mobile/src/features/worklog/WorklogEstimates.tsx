@@ -39,7 +39,9 @@ export function WorklogEstimates({
         return (
           <View key={runId} className="gap-1 px-4 py-3">
             {runIds.length > 1 && <Text className="text-xs text-foreground-muted">{runId}</Text>}
-            {wp ? (
+            {wp === "ownerDeleted" ? (
+              <Text className="text-sm text-foreground-muted">{gt`Linked to a deleted PM thread`}</Text>
+            ) : wp ? (
               <>
                 <Text className="font-t3-medium text-sm text-foreground">
                   {wp.pmTitle} · {wp.planTitle} · {wp.key} {wp.title}
