@@ -341,6 +341,7 @@ import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAda
 import * as ServerSettings from "../serverSettings.ts";
 import { limitRecoveryCommand } from "./usageLimitRecovery.ts";
 
+const isRuntimeRequestId = Schema.is(RuntimeRequestId);
 const isMessageQuestionAnswer = Schema.is(
   Schema.Union([TrimmedNonEmptyString, Schema.NonEmptyArray(TrimmedNonEmptyString)]),
 );
@@ -15660,28 +15661,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ? null
         : parsedGoalCommand;
     const target = projection.runs.find((run) => run.id === command.targetRunId);
-    // Send now must not bypass the receipt requirement, including when steering is parked.
-    if (queuedMessage.id.startsWith("async-answer:")) {
-      const requestId = RuntimeRequestId.make(queuedMessage.id.slice("async-answer:".length));
-      const question = yield* projectionStore
-        .getRuntimeRequest(command.threadId, requestId)
-        .pipe(mapDispatchError(command));
-      if (question?.blocking) {
-        const sessionId = projection.providerThreads.find(
-          (thread) => thread.id === target?.providerThreadId,
-        )?.providerSessionId;
-        const session = sessionId
-          ? yield* providerSessions.get(sessionId).pipe(mapDispatchError(command))
-          : Option.none();
-        if (Option.isNone(session) || !session.value.reportsSteerAcceptance) {
-          return yield* new OrchestratorDispatchError({
-            commandId: command.commandId,
-            commandType: command.type,
-            cause: "This turn cannot confirm receipt of the answer. It will stay queued.",
-          });
-        }
-      }
-    }
     const targetMessage = projection.messages.find(
       (message) => message.id === target?.userMessageId,
     );
@@ -15833,6 +15812,30 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         reason: "Stopped to apply /goal",
         now,
       });
+    }
+    // Send now must not bypass the receipt requirement, including when steering is parked.
+    const requestId = queuedMessage.id.startsWith("async-answer:")
+      ? queuedMessage.id.slice("async-answer:".length)
+      : undefined;
+    if (isRuntimeRequestId(requestId)) {
+      const question = yield* projectionStore
+        .getRuntimeRequest(command.threadId, requestId)
+        .pipe(mapDispatchError(command));
+      if (question?.blocking) {
+        const sessionId = projection.providerThreads.find(
+          (thread) => thread.id === target?.providerThreadId,
+        )?.providerSessionId;
+        const session = sessionId
+          ? yield* providerSessions.get(sessionId).pipe(mapDispatchError(command))
+          : Option.none();
+        if (Option.isNone(session) || !session.value.reportsSteerAcceptance) {
+          return yield* new OrchestratorDispatchError({
+            commandId: command.commandId,
+            commandType: command.type,
+            cause: "This turn cannot confirm receipt of the answer. It will stay queued.",
+          });
+        }
+      }
     }
     if (
       (target?.status === "preparing" ||

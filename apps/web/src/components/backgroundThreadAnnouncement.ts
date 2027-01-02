@@ -61,7 +61,8 @@ export function resolveBackgroundThreadRunStatus(thread: {
   const status = thread.latestRun?.status ?? null;
   if (
     status === "completed" &&
-    (thread.source?.pendingRuntimeRequest?.awaitingDelegator ||
+    (!thread.source ||
+      thread.source.pendingRuntimeRequest?.awaitingDelegator ||
       thread.source.latestRunStopRequested === true ||
       thread.source.latestRunQuiet === true ||
       backgroundWorkHoldsCompletion(thread.pendingBackgroundTasks) ||

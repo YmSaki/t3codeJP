@@ -513,6 +513,40 @@ it.layer(layerTest)("delegated task blocking questions", (it) => {
       const after = (yield* readTask(seeded)).child.runs.find((r) => r.id === queued.id)!;
       assert.equal(after.status, "queued");
       assert.isUndefined(after.steerWhenReadyRunId);
+
+      const original = (yield* readTask(seeded)).child.messages.find(
+        (message) => message.id === seeded.childRun.userMessageId,
+      )!;
+      yield* (yield* EventSink.EventSinkV2).write({
+        events: [
+          {
+            id: EventId.make("compacting"),
+            threadId: seeded.childThreadId,
+            runId: seeded.childRun.id,
+            occurredAt: yield* DateTime.now,
+            type: "message.updated",
+            payload: { ...original, text: "/compact", attachments: [] },
+          },
+        ],
+      });
+      const result = yield* engine.dispatch({
+        type: "queued-message.promote-to-steer",
+        commandId: CommandId.make("skip-compact"),
+        threadId: seeded.childThreadId,
+        queuedRunId: queued.id,
+        targetRunId: seeded.childRun.id,
+      });
+      assert.isTrue(
+        result.storedEvents.some(
+          ({ event }) =>
+            event.type === "run.updated" &&
+            event.payload.id === seeded.childRun.id &&
+            event.payload.status === "interrupted",
+        ),
+      );
+      const remaining = (yield* readTask(seeded)).child.runs.find((r) => r.id === queued.id)!;
+      assert.equal(remaining.status, "queued");
+      assert.isUndefined(remaining.steerWhenReadyRunId);
     }),
   );
 
