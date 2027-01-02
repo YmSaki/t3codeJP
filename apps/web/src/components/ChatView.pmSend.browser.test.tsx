@@ -21,6 +21,10 @@ import {
 } from "@t3tools/contracts/orchestrationV2";
 import { OrchestrationDispatchCommandError } from "@t3tools/contracts/orchestrationDispatch";
 import { T3_PROJECT_FILE_NAME } from "@t3tools/contracts/t3ProjectFile";
+import { type PmSaveWorkPlanInput, PmWorkPlanError, PmDispatchError } from "@t3tools/contracts/pm";
+import * as Atom from "effect/reactivity/Atom";
+import { pmBoardEnvironment } from "~/state/pmBoard";
+import { openApp } from "../../test/openApp";
 import { WS_METHODS } from "@t3tools/contracts/rpc";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import type * as Context from "effect/Context";
@@ -44,6 +48,7 @@ import {
   answerRpc,
   installFakeEnvironment,
   launchFakeThread,
+  threadWithHistory,
   type FakeDriver,
 } from "../../test/fakeEnvironment";
 import { render } from "../../test/render";
@@ -672,3 +677,105 @@ it.each([
     expect(new Set(boardReads)).toEqual(new Set([pmThreadId]));
   },
 );
+
+it("keeps the draft and retry ID across board errors and changes in write access", async () => {
+  const thread = threadWithHistory("pm-plans", 1);
+  using _environment = installFakeEnvironment([thread], { pmWorkPlans: true });
+  let offline = false;
+  using _board = answerRpc(WS_METHODS.pmGetBoard, () =>
+    offline
+      ? Effect.fail(new PmDispatchError({ cause: "offline" }))
+      : Effect.succeed({
+          pmThreadId: thread.id,
+          role: "pm",
+          metaProjectId: null,
+          policy: {
+            maxConcurrentWorkers: 4,
+            requireWorktreeIsolation: true,
+            allowNestedDelegation: false,
+            allowedTargets: [],
+            maxDelegatedTurns: 32,
+            directEditSuppressedProviders: [],
+          },
+          killSwitchActive: false,
+          delegatedTurnCount: 0,
+          workers: [],
+          generatedAt: "2026-03-17T19:12:28.000Z",
+          pendingQuestions: [],
+        }),
+  );
+  const latest = {
+    pmThreadId: thread.id,
+    planId: "release",
+    revision: 2,
+    updatedAt: "2026-03-17T19:12:28.000Z",
+    title: "Release",
+    total: 1,
+    counts: [{ stage: "preparing", count: 1 }],
+    packages: [
+      {
+        wpId: "wp",
+        key: "W1",
+        title: "Keyboard navigation",
+        path: [],
+        requirement: "Access",
+        specification: "Keyboard",
+        dependencies: [],
+        issues: [],
+        stage: "preparing",
+        waiting: null,
+        withdrawn: false,
+      },
+    ],
+  };
+  using _list = answerRpc(WS_METHODS.pmListWorkPlans, () => Effect.succeed([latest]));
+  using _get = answerRpc(WS_METHODS.pmGetWorkPlan, ({ revision }: { revision: number }) =>
+    revision === 1
+      ? Effect.fail(new PmWorkPlanError({ reason: "storage" }))
+      : Effect.succeed(latest),
+  );
+  const saves: PmSaveWorkPlanInput[] = [];
+  using _save = answerRpc(WS_METHODS.pmSaveWorkPlan, (input: PmSaveWorkPlanInput) => {
+    saves.push(input);
+    return Effect.fail(new PmWorkPlanError({ reason: "storage" }));
+  });
+  const writable = Atom.make(true);
+  using _permission = vi
+    .spyOn(pmBoardEnvironment.saveWorkPlan, "permissionAtom")
+    .mockReturnValue(writable);
+  await page.viewport(1440, 960);
+  await using _app = await openApp("/" + ENVIRONMENT_ID + "/" + thread.id);
+  const button = (name: string) => page.getByRole("button", { name, exact: true });
+  const title = page.getByLabelText("Plan name");
+  await button("PM Board").click();
+  await button("Edit plan").click();
+  await title.fill("Edited release");
+  await button("Save").click();
+  await expect
+    .element(page.getByText("Could not save the plan. Retry or check your access."))
+    .toBeVisible();
+  offline = true;
+  await button("Refresh PM board").click();
+  await expect.element(page.getByText("Could not load PM board")).toBeVisible();
+  await expect.element(title).not.toBeVisible();
+  offline = false;
+  await button("Refresh PM board").click();
+  await expect.element(title).toHaveValue("Edited release");
+  appAtomRegistry.set(writable, false);
+  await expect.element(button("Save")).toBeDisabled();
+  await expect.element(title).toBeDisabled();
+  await expect.element(title).toHaveValue("Edited release");
+  appAtomRegistry.set(writable, true);
+  await button("Save").click();
+  await vi.waitFor(() => expect(saves).toHaveLength(2));
+  expect(saves[1]).toEqual(saves[0]);
+  await button("Cancel").click();
+  await button("Previous").click();
+  await expect.element(button("Retry")).toBeVisible();
+  await expect
+    .element(page.getByText("Keyboard navigation", { exact: false }))
+    .not.toBeInTheDocument();
+  await button("Latest").click();
+  await expect.element(button("Edit plan")).toBeVisible();
+  await expect.element(page.getByText("Keyboard navigation", { exact: false })).toBeVisible();
+});

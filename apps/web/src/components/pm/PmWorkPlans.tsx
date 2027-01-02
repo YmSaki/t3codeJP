@@ -36,7 +36,11 @@ const stages = {
 
 type Target = { environmentId: EnvironmentId; pmThreadId: ThreadId };
 
-export function PmWorkPlans({ environmentId, pmThreadId }: Target) {
+export function PmWorkPlans({
+  environmentId,
+  pmThreadId,
+  available,
+}: Target & { available: boolean }) {
   const gt = useGT();
   const m = useMessages();
   const estimates =
@@ -45,16 +49,41 @@ export function PmWorkPlans({ environmentId, pmThreadId }: Target) {
   const [editing, edit] = useState<PmWorkPlan | null | undefined>(undefined);
   const canSave = useAtomValue(pmBoardEnvironment.saveWorkPlan.permissionAtom(environmentId));
   const plans = useEnvironmentQuery(
-    pmBoardEnvironment.workPlans({ environmentId, input: { pmThreadId } }),
+    available ? pmBoardEnvironment.workPlans({ environmentId, input: { pmThreadId } }) : null,
   );
   const input = selectPmWorkPlan(plans.data, selection);
   const detail = useEnvironmentQuery(
     input ? pmBoardEnvironment.workPlan({ environmentId, input }) : null,
   );
-  const plan = detail.data;
+  const plan = detail.error ? null : detail.data;
   const latest = plans.data?.find((row) => row.planId === input?.planId);
+  const loadError = (
+    <p role="alert">
+      {gt`Could not load work plans.`}{" "}
+      <Button
+        size="xs"
+        variant="outline"
+        onClick={plans.error ? plans.refresh : detail.refresh}
+      >{gt`Retry`}</Button>
+      {latest && input?.revision !== latest.revision ? (
+        <Button
+          size="xs"
+          variant="outline"
+          onClick={() => select({ planId: latest.planId })}
+        >{gt`Latest`}</Button>
+      ) : null}
+    </p>
+  );
+  if (!available && editing === undefined) return null;
   return (
-    <section className="flex min-w-0 flex-col gap-2 rounded-lg border border-border p-3 text-xs">
+    <section
+      hidden={!available}
+      className={
+        available
+          ? "flex min-w-0 flex-col gap-2 rounded-lg border border-border p-3 text-xs"
+          : "hidden"
+      }
+    >
       <div className="flex items-center justify-between gap-2">
         <h3 className="font-semibold">{gt`Work plans`}</h3>
         {canSave && editing === undefined ? (
@@ -62,11 +91,12 @@ export function PmWorkPlans({ environmentId, pmThreadId }: Target) {
         ) : null}
       </div>
       <p className="text-muted-foreground">{gt`Progress is recorded manually. Saving does not start work.`}</p>
-      {editing !== undefined && canSave ? (
+      {editing !== undefined ? (
         <PlanEditor
           estimates={estimates}
           environmentId={environmentId}
           pmThreadId={pmThreadId}
+          canSave={available && canSave}
           plan={editing}
           onConflict={plans.refresh}
           close={(saved) => {
@@ -74,18 +104,8 @@ export function PmWorkPlans({ environmentId, pmThreadId }: Target) {
             if (saved) select({ planId: saved.planId });
           }}
         />
-      ) : plans.error || detail.error ? (
-        <p role="alert">
-          {gt`Could not load work plans.`}{" "}
-          <Button
-            size="xs"
-            variant="outline"
-            onClick={() => {
-              plans.refresh();
-              detail.refresh();
-            }}
-          >{gt`Retry`}</Button>
-        </p>
+      ) : plans.error ? (
+        loadError
       ) : (
         <>
           {plans.data?.length === 0 ? <p>{gt`No work plans yet.`}</p> : null}
@@ -103,6 +123,7 @@ export function PmWorkPlans({ environmentId, pmThreadId }: Target) {
               </span>
             </button>
           ))}
+          {detail.error ? loadError : null}
           {plan && latest ? (
             <>
               <div className="flex flex-wrap items-center gap-2">
@@ -188,8 +209,10 @@ function PlanEditor({
   plan,
   close,
   onConflict,
+  canSave,
 }: Target & {
   estimates: boolean;
+  canSave: boolean;
   onConflict: () => void;
   plan: PmWorkPlan | null;
   close: (saved?: PmWorkPlan) => void;
@@ -205,7 +228,7 @@ function PlanEditor({
   const nextRow = useRef(rows.length);
   const attempt = useRef<{ body: string; id: CommandId } | null>(null);
   const submit = async (form: HTMLFormElement) => {
-    if (busy) return;
+    if (busy || !canSave) return;
     const fields = new FormData(form);
     const value = (name: string) => String(fields.get(name) ?? "").trim();
     const list = (name: string, separator = ",") =>
@@ -275,7 +298,7 @@ function PlanEditor({
         void submit(event.currentTarget);
       }}
     >
-      <fieldset disabled={busy} className="grid min-w-0 gap-2">
+      <fieldset disabled={busy || !canSave} className="grid min-w-0 gap-2">
         <label>
           {gt`Plan name`}
           <Input name="title" required defaultValue={plan?.title} />
@@ -374,30 +397,33 @@ function PlanEditor({
             </fieldset>
           );
         })}
-        <div className="sticky bottom-0 z-10 grid gap-2 border-t border-border bg-background py-2">
-          {error ? (
-            <p role="alert" className="text-destructive">
-              {error}
-            </p>
-          ) : null}
-          <div className="flex flex-wrap gap-2">
-            <Button
-              type="button"
-              size="xs"
-              variant="outline"
-              disabled={rows.length >= 256}
-              onClick={() => setRows([...rows, nextRow.current++])}
-            >{gt`Add work package`}</Button>
-            <Button
-              type="button"
-              size="xs"
-              variant="ghost"
-              onClick={() => close()}
-            >{gt`Cancel`}</Button>
-            <Button type="submit" size="xs">{gt`Save`}</Button>
-          </div>
-        </div>
       </fieldset>
+      <div className="sticky bottom-0 z-10 grid gap-2 border-t border-border bg-background py-2">
+        {!canSave ? (
+          <p role="status">{gt`Read-only`}</p>
+        ) : error ? (
+          <p role="alert" className="text-destructive">
+            {error}
+          </p>
+        ) : null}
+        <div className="flex flex-wrap gap-2">
+          <Button
+            type="button"
+            size="xs"
+            variant="outline"
+            disabled={busy || !canSave || rows.length >= 256}
+            onClick={() => setRows([...rows, nextRow.current++])}
+          >{gt`Add work package`}</Button>
+          <Button
+            type="button"
+            size="xs"
+            variant="ghost"
+            disabled={busy}
+            onClick={() => close()}
+          >{gt`Cancel`}</Button>
+          <Button type="submit" size="xs" disabled={busy || !canSave}>{gt`Save`}</Button>
+        </div>
+      </div>
     </form>
   );
 }

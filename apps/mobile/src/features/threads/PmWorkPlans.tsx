@@ -41,22 +41,26 @@ export function PmWorkPlans({
   const detail = useEnvironmentQuery(
     input ? pmBoardEnvironment.workPlan({ environmentId, input }) : null,
   );
-  const plan = detail.data;
+  const plan = detail.error ? null : detail.data;
   const latest = plans.data?.find((row) => row.planId === input?.planId);
-  if (plans.error || detail.error)
-    return (
-      <View className="gap-2">
-        <Text>{gt`Could not load work plans.`}</Text>
+  const loadError = (
+    <View className="gap-2">
+      <Text>{gt`Could not load work plans.`}</Text>
+      <Button
+        label={gt`Retry`}
+        size="compact"
+        onPress={plans.error ? plans.refresh : detail.refresh}
+      />
+      {latest && input?.revision !== latest.revision ? (
         <Button
-          label={gt`Retry`}
           size="compact"
-          onPress={() => {
-            plans.refresh();
-            detail.refresh();
-          }}
+          label={gt`Latest`}
+          onPress={() => select({ planId: latest.planId })}
         />
-      </View>
-    );
+      ) : null}
+    </View>
+  );
+  if (plans.error) return loadError;
   if (!plans.data?.length) return null;
   return (
     <View className="gap-2">
@@ -74,6 +78,7 @@ export function PmWorkPlans({
           </Text>
         </View>
       ))}
+      {detail.error ? loadError : null}
       {plan && latest ? (
         <>
           <Text className="font-t3-bold text-sm text-foreground">
