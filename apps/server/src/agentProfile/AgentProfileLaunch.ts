@@ -3,8 +3,10 @@ import {
   type AgentProfilePreview,
   type ScopedAgentProfile,
 } from "@t3tools/contracts/agentProfile";
-import type { ProjectId } from "@t3tools/contracts/baseSchemas";
-import { APP_CONTEXT_DRIVERS } from "@t3tools/provider-core/server/ProviderAdapter";
+// oxlint-disable effecttsgo/node-builtin-import -- Persist a stable identity for accepted retries.
+import * as NodeCrypto from "node:crypto";
+import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
+import type { CommandId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import { modelSelectionsEqual } from "@t3tools/shared/model";
 import * as Option from "effect/Option";
 import * as Project from "../project/ProjectService.ts";
@@ -17,7 +19,7 @@ import type { ServerProvider } from "@t3tools/contracts/server";
 import * as Effect from "effect/Effect";
 import * as Result from "effect/Result";
 import type { AgentProfileReference } from "@t3tools/contracts/agentProfile";
-import { agentProfileModelSelection } from "./agentProfile.core.ts";
+import { supportsAgentProfile, agentProfileModelSelection } from "./agentProfile.core.ts";
 import * as AgentProfileService from "./AgentProfileService.ts";
 import * as ProviderAdapterRegistry from "../orchestration-v2/ProviderAdapterRegistry.ts";
 import * as ServerSettings from "../serverSettings.ts";
@@ -51,6 +53,9 @@ export const resolveAgentProfile = Effect.fn("ProjectHandlers.resolveAgentProfil
   const registry = yield* ProviderRegistry.ProviderRegistry;
   const settings = yield* ServerSettings.ServerSettingsService.pipe(
     Effect.flatMap((service) => service.getSettings),
+    Effect.tapError((cause) =>
+      Effect.logDebug("Could not read provider settings for an agent profile", { cause }),
+    ),
     Effect.mapError(
       () =>
         new OrchestratorMcpFailure({
@@ -131,24 +136,50 @@ export const listAgentProfiles = Effect.fn("AgentProfileLaunch.list")(function* 
   return profiles.map(({ scope, name }) => ({ scope, name }));
 });
 
-export const previewAgentProfile = Effect.fn("AgentProfileLaunch.preview")(function* (input: {
+interface ProfileLaunch {
+  readonly commandId: CommandId;
   readonly projectId: ProjectId;
-  readonly reference: ScopedAgentProfile;
+  readonly runtimeMode: RuntimeMode;
+  readonly creationSource: "web" | "mobile";
   readonly modelSelection: ModelSelection;
-}) {
+}
+
+const launchIdentity = (input: ProfileLaunch, preview: AgentProfilePreview) =>
+  JSON.stringify([
+    input.commandId,
+    input.projectId,
+    input.runtimeMode,
+    input.creationSource,
+    preview.environmentId,
+    preview.revision,
+    preview.profile.name,
+    preview.profile.scope,
+    preview.profile.driverKind,
+    preview.profile.modelSelection.instanceId,
+    preview.profile.modelSelection.model,
+    preview.profile.modelSelection.options?.map(({ id, value }) => [id, value]),
+  ]);
+
+export const previewAgentProfile = Effect.fn("AgentProfileLaunch.preview")(function* (
+  input: ProfileLaunch & {
+    readonly reference: ScopedAgentProfile;
+  },
+) {
   const project = yield* projectForProfile(input.projectId);
-  const environmentId = yield* (yield* ServerEnvironment.ServerEnvironment).getEnvironmentId;
+  const environmentId = yield* (yield* ServerEnvironment.ServerEnvironmentIdentity)
+    .getEnvironmentId;
   const { definition, modelSelection, driverKind } = yield* resolveAgentProfile(
     input.reference,
     project,
     input.modelSelection,
   ).pipe(Effect.mapError((error) => unavailable(error.message)));
-  if (!driverKind || !APP_CONTEXT_DRIVERS.has(driverKind) || !modelSelection)
+  if (!driverKind || !supportsAgentProfile(driverKind) || !modelSelection)
     return yield* unavailable("This provider cannot receive agent profile instructions.");
   yield* OrchestrationMcp.requireWorkspaceModel(modelSelection, project.workspaceRoot).pipe(
     Effect.mapError((error) => unavailable(error.message)),
   );
-  return {
+  const service = yield* AgentProfileService.AgentProfileService;
+  const preview = {
     environmentId,
     projectId: project.id,
     revision: definition.revision,
@@ -162,23 +193,30 @@ export const previewAgentProfile = Effect.fn("AgentProfileLaunch.preview")(funct
       modelSelection,
     },
   } satisfies AgentProfilePreview;
+  return { ...preview, revision: service.signPreview(launchIdentity(input, preview)) };
 });
 
-export const confirmAgentProfile = Effect.fn("AgentProfileLaunch.confirm")(function* (input: {
-  readonly projectId: ProjectId;
-  readonly modelSelection: ModelSelection;
-  readonly confirmedProfile: AgentProfilePreview;
-  readonly reuseExistingThread?: boolean | undefined;
-}) {
+export const confirmAgentProfile = Effect.fn("AgentProfileLaunch.confirm")(function* (
+  input: ProfileLaunch & {
+    readonly confirmedProfile: AgentProfilePreview;
+  },
+  accepted = false,
+) {
   const { confirmedProfile: confirmed } = input;
   if (
-    input.reuseExistingThread ||
+    confirmed.environmentId !==
+      (yield* (yield* ServerEnvironment.ServerEnvironmentIdentity).getEnvironmentId) ||
     confirmed.projectId !== input.projectId ||
     !modelSelectionsEqual(confirmed.profile.modelSelection, input.modelSelection)
   )
     return yield* unavailable(
       "Confirm this profile and model for a new thread in the selected project.",
     );
+  const launchFingerprint = NodeCrypto.createHash("sha256")
+    .update(launchIdentity(input, confirmed))
+    .digest("hex");
+  // ThreadLaunchService checks the persisted fingerprint and snapshot on receipt replay.
+  if (accepted) return { ...confirmed.profile, launchFingerprint };
   const current = yield* previewAgentProfile({ ...input, reference: confirmed.profile });
   const profile = current.profile;
   if (
@@ -194,5 +232,5 @@ export const confirmAgentProfile = Effect.fn("AgentProfileLaunch.confirm")(funct
     return yield* unavailable(
       "The profile or model changed. Review it again before starting the thread.",
     );
-  return profile;
+  return { ...profile, launchFingerprint };
 });

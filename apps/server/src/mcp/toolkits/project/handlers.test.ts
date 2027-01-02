@@ -1541,7 +1541,12 @@ it.effect(
       const { projectId, built, write, launched } = yield* profileHarness();
       const reference = { scope: "project" as const, name: "reviewer" };
       const modelSelection = { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" };
-      const selection = { projectId, modelSelection, reference };
+      const approval = {
+        commandId: CommandId.make("profile"),
+        runtimeMode: "auto" as const,
+        creationSource: "web" as const,
+      };
+      const selection = { ...approval, projectId, modelSelection, reference };
       const source = "---\nversion: 1\n---\nReview only.\n";
       yield* write("user", "reviewer", source);
       yield* write("project", "reviewer", source);
@@ -1551,15 +1556,29 @@ it.effect(
           reference,
         ]);
         const confirmedProfile = yield* previewAgentProfile(selection);
-        const request = { projectId, modelSelection, confirmedProfile };
-        expect(yield* confirmAgentProfile(request)).toMatchObject({
+        const request = { ...approval, projectId, modelSelection, confirmedProfile };
+        const original = yield* confirmAgentProfile(request);
+        expect(original).toMatchObject({
           ...reference,
           instructions: "Review only.",
           driverKind: "codex",
           modelSelection,
         });
         for (const changed of [
-          { ...request, reuseExistingThread: true },
+          { ...request, commandId: CommandId.make("profile-other") },
+          { ...request, runtimeMode: "full-access" as const },
+          { ...request, creationSource: "mobile" as const },
+          {
+            ...request,
+            modelSelection: { ...modelSelection, options: [] },
+            confirmedProfile: {
+              ...confirmedProfile,
+              profile: {
+                ...confirmedProfile.profile,
+                modelSelection: { ...modelSelection, options: [] },
+              },
+            },
+          },
           { ...request, projectId: ProjectId.make("other") },
           { ...request, modelSelection: { ...modelSelection, model: "other" } },
           {
@@ -1584,6 +1603,7 @@ it.effect(
           expect((yield* Effect.flip(confirmAgentProfile(changed)))._tag).toBe("AgentProfileError");
         yield* write("project", "reviewer", source + "\n");
         expect((yield* Effect.flip(confirmAgentProfile(request)))._tag).toBe("AgentProfileError");
+        expect(yield* confirmAgentProfile(request, true)).toEqual(original);
         yield* write(
           "project",
           "reviewer",
@@ -1591,14 +1611,7 @@ it.effect(
         );
         expect((yield* Effect.flip(previewAgentProfile(selection)))._tag).toBe("AgentProfileError");
         expect(launched).toHaveLength(0);
-      }).pipe(
-        Effect.provide(
-          Layer.mock(ServerEnvironment.ServerEnvironment)({
-            getEnvironmentId: Effect.succeed(EnvironmentId.make("local")),
-          }),
-        ),
-        Effect.provideContext(built),
-      );
+      }).pipe(Effect.provide(ServerEnvironment.layerIdentity), Effect.provideContext(built));
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
 

@@ -5,7 +5,6 @@ import {
   type AgentProfileReference,
   type AgentProfileScope,
 } from "@t3tools/contracts/agentProfile";
-import { APP_CONTEXT_DRIVERS } from "@t3tools/provider-core/server/ProviderAdapter";
 import { modelSelectionsEqual } from "@t3tools/shared/model";
 import type { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
@@ -196,6 +195,9 @@ export const agentProfileModelSelection = (
   });
 };
 
+// Claude resumes and native ACP commands can skip application context.
+export const supportsAgentProfile = (driver: ProviderDriverKind) => driver === "codex";
+
 /** An incompatible snapshot must stop execution, including recovery, rather than lose its instructions. */
 export function profileForTurn(
   profile: AgentProfileSnapshot | undefined,
@@ -205,7 +207,7 @@ export function profileForTurn(
   if (!profile) return [];
   if (
     profile.driverKind !== driver ||
-    !APP_CONTEXT_DRIVERS.has(driver) ||
+    !supportsAgentProfile(driver) ||
     !modelSelectionsEqual(profile.modelSelection, model)
   )
     return null;

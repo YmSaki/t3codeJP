@@ -213,6 +213,10 @@ it("keeps role guidance bound to its confirmed driver, model and options on each
   expect(
     profileForTurn(profile, ProviderDriverKind.make("claudeAgent"), modelSelection),
   ).toBeNull();
+  for (const omitted of ["claudeAgent", "antigravity"]) {
+    const kind = ProviderDriverKind.make(omitted);
+    expect(profileForTurn({ ...profile, driverKind: kind }, kind, modelSelection)).toBeNull();
+  }
   const other = ProviderDriverKind.make("cursor");
   expect(profileForTurn({ ...profile, driverKind: other }, other, modelSelection)).toBeNull();
   expect(profileForTurn(profile, driver, { ...modelSelection, options: [] })).toBeNull();

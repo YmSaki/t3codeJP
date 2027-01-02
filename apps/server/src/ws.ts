@@ -1,4 +1,5 @@
-import type { AgentProfilePreview } from "@t3tools/contracts/agentProfile";
+import { DEFAULT_PROVIDER_INTERACTION_MODE } from "@t3tools/contracts/providerPolicy";
+import type { OrchestrationV2RpcSchemas } from "@t3tools/contracts/orchestrationV2";
 import * as AgentProfileLaunch from "./agentProfile/AgentProfileLaunch.ts";
 import {
   AcpRegistryOperationError,
@@ -3926,7 +3927,7 @@ const layerWsRpc = (
           >();
         const launchClientThread = (
           input: OrchestrationV2ThreadLaunchInput,
-          confirmedProfile?: AgentProfilePreview,
+          profileRequest?: typeof OrchestrationV2RpcSchemas.launchProfileThread.input.Type,
         ) =>
           Effect.annotateCurrentSpan({
             "orchestration_v2.command_id": input.commandId,
@@ -3937,12 +3938,12 @@ const layerWsRpc = (
                 .enqueueCommand(
                   Effect.gen(function* () {
                     const agentProfile =
-                      confirmedProfile === undefined
+                      profileRequest === undefined
                         ? undefined
-                        : yield* AgentProfileLaunch.confirmAgentProfile({
-                            ...input,
-                            confirmedProfile,
-                          }).pipe(Effect.provide(profileContext));
+                        : yield* AgentProfileLaunch.confirmAgentProfile(
+                            profileRequest,
+                            (yield* threadLaunch.acceptedLaunch(input)) !== null,
+                          ).pipe(Effect.provide(profileContext));
                     const projectCheckStartedAt =
                       input.workspaceStrategy.type === "worktree" &&
                       input.workspaceStrategy.baseRef === undefined
@@ -4436,7 +4437,19 @@ const layerWsRpc = (
           [ORCHESTRATION_V2_WS_METHODS.previewAgentProfile]: (input) =>
             AgentProfileLaunch.previewAgentProfile(input).pipe(Effect.provide(profileContext)),
           [ORCHESTRATION_V2_WS_METHODS.launchProfileThread]: (input) =>
-            launchClientThread(input, input.confirmedProfile),
+            launchClientThread(
+              {
+                commandId: input.commandId,
+                projectId: input.projectId,
+                modelSelection: input.modelSelection,
+                title: input.confirmedProfile.profile.name,
+                creationSource: input.creationSource,
+                runtimeMode: input.runtimeMode,
+                interactionMode: DEFAULT_PROVIDER_INTERACTION_MODE,
+                workspaceStrategy: { type: "root" },
+              },
+              input,
+            ),
           [ORCHESTRATION_V2_WS_METHODS.launchThread]: (input) => launchClientThread(input),
           [ORCHESTRATION_V2_WS_METHODS.subscribePromptSuggestion]: (input) =>
             providerSessionManager.subscribePromptSuggestion(input.threadId),

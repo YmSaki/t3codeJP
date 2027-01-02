@@ -2040,7 +2040,8 @@ const make = Effect.gen(function* () {
           (saved === undefined) !== (requested === undefined) ||
           (saved &&
             requested &&
-            (saved.name !== requested.name ||
+            (saved.launchFingerprint !== requested.launchFingerprint ||
+              saved.name !== requested.name ||
               saved.scope !== requested.scope ||
               saved.driverKind !== requested.driverKind ||
               saved.instructions !== requested.instructions ||

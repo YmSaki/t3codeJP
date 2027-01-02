@@ -3072,7 +3072,7 @@ export const layer: Layer.Layer<
           | PmTurnContext.PmTurnContextUnsupportedProviderError
         > = Exit.isFailure(roleContext)
           ? Effect.failCause(roleContext.cause)
-          : profile === null
+          : profile === null || (profile.length > 0 && compact)
             ? Effect.fail(
                 new ProviderAdapter.ProviderAdapterTurnStartError({
                   driver: input.session.driver,

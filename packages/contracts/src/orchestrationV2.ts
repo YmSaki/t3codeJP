@@ -5968,6 +5968,9 @@ export const OrchestrationV2RpcSchemas = {
   },
   previewAgentProfile: {
     input: Schema.Struct({
+      commandId: CommandId,
+      runtimeMode: RuntimeMode,
+      creationSource: Schema.Literals(["web", "mobile"]),
       projectId: ProjectId,
       reference: ScopedAgentProfile,
       modelSelection: ModelSelection,
@@ -5976,7 +5979,11 @@ export const OrchestrationV2RpcSchemas = {
   },
   launchProfileThread: {
     input: Schema.Struct({
-      ...OrchestrationV2ThreadLaunchInput.fields,
+      projectId: ProjectId,
+      commandId: CommandId,
+      runtimeMode: RuntimeMode,
+      creationSource: Schema.Literals(["web", "mobile"]),
+      modelSelection: ModelSelection,
       confirmedProfile: AgentProfilePreview,
     }),
     output: OrchestrationV2ThreadLaunchResult,

@@ -265,6 +265,7 @@ it.live("bounds concurrent first launches to one thread per command and replays 
         };
         const request = {
           agentProfile: {
+            launchFingerprint: "original",
             name: "reviewer",
             scope: "project" as const,
             version: 1 as const,
@@ -305,6 +306,24 @@ it.live("bounds concurrent first launches to one thread per command and replays 
             agentProfile: { ...request.agentProfile, instructions: "Modified." },
           }),
         );
+        yield* Effect.flip(
+          launches.launch({
+            ...request,
+            agentProfile: { ...request.agentProfile, launchFingerprint: "changed" },
+          }),
+        );
+        const moving = yield* Effect.flip(
+          threads.dispatch({
+            type: "thread.workspace.move",
+            expectedProjectId: projectId,
+            expectedWorktreePath: null,
+            commandId: CommandId.make("move-profile"),
+            threadId,
+            projectId: ProjectId.make("new-project"),
+            worktreePath: null,
+          }),
+        );
+        assert.match(String(moving.cause), /confirmed agent profile/);
         yield* Effect.flip(launches.launch({ ...request, reuseExistingThread: true, threadId }));
         yield* Effect.flip(
           launches.launch({ ...request, modelSelection: { ...modelSelection, model: "other" } }),
@@ -334,6 +353,34 @@ it.live("bounds concurrent first launches to one thread per command and replays 
         yield* Deferred.succeed(allowSetup, undefined);
         const settled = yield* preparationSettled(threadId);
         assert.equal(settled.runs[0]?.status, "starting");
+        const queued = yield* threads.sendToThread({
+          projectId,
+          threadId,
+          commandId: CommandId.make("queue-profile"),
+          messageId: MessageId.make("queue-profile"),
+          text: "Review again.",
+          attachments: [],
+          mode: "queue",
+          createdBy: "user",
+          creationSource: "web",
+        });
+        const edit = yield* Effect.flip(
+          threads.dispatch({
+            type: "queued-run.edit",
+            commandId: CommandId.make("edit-profile"),
+            threadId,
+            runId: queued.run.id,
+            text: "Use another model.",
+            modelSelection: { ...modelSelection, model: "other" },
+          }),
+        );
+        assert.match(String(edit.cause), /confirmed agent profile/);
+        const remaining = yield* threads.getThreadProjection(threadId);
+        assert.deepEqual(remaining.thread.modelSelection, modelSelection);
+        assert.deepEqual(
+          remaining.runs.find((run) => run.id === queued.run.id)?.modelSelection,
+          modelSelection,
+        );
       }).pipe(Effect.provide(fixture.layer));
     }),
   ),

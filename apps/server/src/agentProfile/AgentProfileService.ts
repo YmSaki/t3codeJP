@@ -50,6 +50,7 @@ export interface AgentProfileDirectories {
 export class AgentProfileService extends Context.Service<
   AgentProfileService,
   {
+    readonly signPreview: (value: string) => string;
     /** `projectRoot` is the project's checkout, never a thread's worktree. */
     readonly list: (input: {
       readonly projectRoot: string | null;
@@ -146,7 +147,13 @@ const make = Effect.gen(function* () {
     return { ...resolved.success, revision };
   });
 
-  return AgentProfileService.of({ list, resolve });
+  // A restart invalidates outstanding previews. Accepted launches use their persisted receipt.
+  const key = NodeCrypto.randomBytes(32);
+  return AgentProfileService.of({
+    list,
+    resolve,
+    signPreview: (value) => NodeCrypto.createHmac("sha256", key).update(value).digest("hex"),
+  });
 });
 
 export const layer = Layer.effect(AgentProfileService, make);

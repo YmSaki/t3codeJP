@@ -1462,12 +1462,17 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
         modelSelection: CODEX_TEST_MODEL_SELECTION,
         runtimePolicy: CODEX_TEST_RUNTIME_POLICY,
         messageId: base.messageId,
+        appContext: [{ key: "agent_profile", text: "Review only." }],
         nativeThreadHasTurns: true,
       });
       yield* harness.awaitEventOf("turn.terminal");
       const startReq = controller.requests().find((request) => request.method === "turn/start");
       const params = startReq?.params as { readonly input: unknown };
       assert.deepEqual(params.input, []);
+      assert.deepNestedPropertyVal(params, "additionalContext.agent_profile", {
+        kind: "untrusted",
+        value: "Review only.",
+      });
       assert.notProperty(params, "turnTrigger");
       assert.equal(harness.terminals()[0]?.status, "completed");
       void now;
