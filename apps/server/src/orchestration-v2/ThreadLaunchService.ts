@@ -2030,7 +2030,22 @@ const make = Effect.gen(function* () {
       if (committedThread?.projectId !== input.projectId) {
         return yield* verificationError("Project identity changed.");
       }
-      // Empty-thread reuse replays a metadata claim, not the original profiled creation.
+      if (claimed.replayed) {
+        // A concurrent launch may have committed the receipt since the first read.
+        const receipt = Option.isSome(launchReceipt)
+          ? launchReceipt
+          : yield* readReceipt(input, input.commandId);
+        const expectedType = input.reuseExistingThread ? "thread.metadata.update" : "thread.create";
+        if (
+          Option.isNone(receipt) ||
+          receipt.value.status !== "accepted" ||
+          receipt.value.threadId !== threadId ||
+          receipt.value.commandType !== expectedType
+        )
+          return yield* verificationError(
+            "This command ID was already used for another operation.",
+          );
+      }
       if (claimed.replayed && !input.reuseExistingThread) {
         const { thread } = yield* threads
           .getThreadRecords(threadId, [])

@@ -451,6 +451,10 @@ it.live(
           threadId,
           reuseExistingThread: true,
         };
+        yield* Effect.flip(
+          launches.launch({ ...request, commandId: CommandId.make("profile-create") }),
+        );
+        assert.equal((yield* threads.getThreadProjection(threadId)).messages.length, 0);
         yield* launches.launch(request);
         const retried = yield* launches.launch(request);
         assert.equal(retried.threadId, threadId);
