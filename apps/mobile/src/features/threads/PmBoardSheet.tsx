@@ -217,7 +217,11 @@ export function PmBoardSheet({
                 <Stat label={gt`Active delegated tasks`} value={String(delegations.activeCount)} />
               ) : null}
               {board.data.role === "pm" && capabilities?.pmWorkPlans && board.error === null ? (
-                <PmWorkPlans key={JSON.stringify([environmentId,pmThreadId])} environmentId={environmentId} pmThreadId={pmThreadId} />
+                <PmWorkPlans
+                  key={JSON.stringify([environmentId, pmThreadId])}
+                  environmentId={environmentId}
+                  pmThreadId={pmThreadId}
+                />
               ) : null}
               {approvals.length > 0 ? (
                 <View className="gap-3">

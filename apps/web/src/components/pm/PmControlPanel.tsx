@@ -377,7 +377,11 @@ export function PmControlPanel(props: PmControlPanelProps) {
           ) : null}
 
           {board?.role === "pm" && capabilities?.pmWorkPlans && error === null ? (
-            <PmWorkPlans key={JSON.stringify([props.environmentId,props.pmThreadId])} environmentId={props.environmentId} pmThreadId={props.pmThreadId} />
+            <PmWorkPlans
+              key={JSON.stringify([props.environmentId, props.pmThreadId])}
+              environmentId={props.environmentId}
+              pmThreadId={props.pmThreadId}
+            />
           ) : null}
           {board?.killSwitchActive ? (
             <Alert variant="warning">

@@ -244,7 +244,14 @@ export class PmDispatchError extends Schema.TaggedError<PmDispatchError>()("PmDi
   }
 }
 export const PmWorkStage = Schema.Literals([
-  "unstarted", "preparing", "implementing", "published", "review", "fixing", "merged", "closed",
+  "unstarted",
+  "preparing",
+  "implementing",
+  "published",
+  "review",
+  "fixing",
+  "merged",
+  "closed",
 ]);
 export type PmWorkStage = typeof PmWorkStage.Type;
 
@@ -271,9 +278,12 @@ export const PmSaveWorkPlanInput = Schema.Struct({
   planId: Schema.NullOr(planKey),
   expectedRevision: NonNegativeInt,
   title: planText,
-  packages: Schema.Array(Schema.Struct({
-    wpId: Schema.NullOr(planKey), ...workPackageFields,
-  })).check(Schema.isMinLength(1), Schema.isMaxLength(256)),
+  packages: Schema.Array(
+    Schema.Struct({
+      wpId: Schema.NullOr(planKey),
+      ...workPackageFields,
+    }),
+  ).check(Schema.isMinLength(1), Schema.isMaxLength(256)),
 });
 export type PmSaveWorkPlanInput = typeof PmSaveWorkPlanInput.Type;
 
@@ -291,7 +301,7 @@ export const PmWorkPlanSummary = Schema.Struct({
   updatedAt: IsoDateTime,
   title: planText,
   total: NonNegativeInt,
-  counts: Schema.Array(Schema.Struct({stage: PmWorkStage, count: PositiveInt})),
+  counts: Schema.Array(Schema.Struct({ stage: PmWorkStage, count: PositiveInt })),
 });
 export type PmWorkPlanSummary = typeof PmWorkPlanSummary.Type;
 export const PmWorkPlan = Schema.Struct({

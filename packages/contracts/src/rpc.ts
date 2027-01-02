@@ -589,7 +589,11 @@ import {
   MetaProjectUpdateResult,
 } from "./metaProject.ts";
 import {
-  PmGetWorkPlanInput, PmWorkPlanSummary, PmSaveWorkPlanInput, PmWorkPlan, PmWorkPlanError,
+  PmGetWorkPlanInput,
+  PmWorkPlanSummary,
+  PmSaveWorkPlanInput,
+  PmWorkPlan,
+  PmWorkPlanError,
   PmBoardDelegatedTask,
   PmBoardWorkerSummary,
   PmDispatchBatchInput,
@@ -3326,7 +3330,7 @@ const WsKanbanMoveCardRpc = Rpc.make(WS_METHODS.kanbanMoveCard, {
 
 const workPlanError = Schema.Union([PmWorkPlanError, EnvironmentAuthorizationError]);
 const WsPmListWorkPlansRpc = Rpc.make(WS_METHODS.pmListWorkPlans, {
-  payload: Schema.Struct({pmThreadId: ThreadId}),
+  payload: Schema.Struct({ pmThreadId: ThreadId }),
   success: Schema.Array(PmWorkPlanSummary),
   error: workPlanError,
 });
@@ -4034,7 +4038,9 @@ export const WsRpcGroup = RpcGroup.make(
   WsMetaProjectsGetRollupRpc,
   WsKanbanListBoardRpc,
   WsKanbanMoveCardRpc,
-  WsPmListWorkPlansRpc, WsPmGetWorkPlanRpc, WsPmSaveWorkPlanRpc,
+  WsPmListWorkPlansRpc,
+  WsPmGetWorkPlanRpc,
+  WsPmSaveWorkPlanRpc,
   WsPmGetBoardRpc,
   WsPmSetRoleRpc,
   WsPmSetKillSwitchRpc,
