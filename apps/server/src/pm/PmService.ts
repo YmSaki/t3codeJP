@@ -9,9 +9,14 @@ import {
   ThreadId,
 } from "@t3tools/contracts/baseSchemas";
 import {
+  type PmChangeReservation,
+  type PmWorkReservation,
+  type PmSaveWorkPlanInput,
+  type PmWorkPlan,
   type PmBoardDelegatedTask,
   type PmBoardSnapshot,
   type PmBoardWorkerSummary,
+  PmWorkPlanError,
   type PmDispatchAccepted,
   type PmDispatchBatchInput,
   type PmDispatchBatchResult,
@@ -37,6 +42,7 @@ import {
   type PmGuardResult,
   resolvePmWorkerIsolation,
 } from "@t3tools/shared/pmGuard.core";
+import { randomUuidV4 } from "@t3tools/shared/randomUuid";
 import { stableStringify } from "@t3tools/shared/relaySigning";
 import {
   buildWorkerBriefPrompt,
@@ -161,6 +167,15 @@ export interface PmStopAllWorkersResult {
 export class PmService extends Context.Service<
   PmService,
   {
+    readonly readReservations: PmStore.PmStore["Service"]["readReservations"];
+    readonly changeReservation: (
+      input: PmChangeReservation,
+    ) => Effect.Effect<PmWorkReservation, PmWorkPlanError>;
+    readonly listWorkPlans: PmStore.PmStore["Service"]["listWorkPlans"];
+    readonly getWorkPlan: PmStore.PmStore["Service"]["getWorkPlan"];
+    readonly saveWorkPlan: (
+      input: PmSaveWorkPlanInput,
+    ) => Effect.Effect<PmWorkPlan, PmWorkPlanError>;
     readonly workerRegistrations: Stream.Stream<{
       readonly threadId: ThreadId;
       readonly environmentId: EnvironmentId;
@@ -196,6 +211,8 @@ export class PmService extends Context.Service<
       pmThreadId: ThreadId,
       options?: { readonly includeDelegatedTasks?: boolean | undefined },
     ) => Effect.Effect<PmBoardSnapshotWithQuestions, PmServiceError>;
+    readonly readWorklog: PmStore.PmStore["Service"]["readWorklog"];
+    readonly linkWorklog: PmStore.PmStore["Service"]["linkWorklog"];
     readonly buildTurnContextPrefix: (input: {
       readonly threadId: ThreadId;
       readonly supportsSystemContext: boolean;
@@ -695,13 +712,67 @@ export const make = Effect.fn("PmService.make")(function* (serviceOptions?: PmSe
     return updated;
   });
 
+  const saveWorkPlan = Effect.fn("PmService.saveWorkPlan")(function* (input: PmSaveWorkPlanInput) {
+    const hash = NodeCrypto.createHash("sha256").update(stableStringify(input)).digest("hex");
+    const wpIds = yield* Effect.forEach(input.packages, (wp) =>
+      wp.wpId === null ? randomUuidV4 : Effect.succeed(wp.wpId),
+    );
+    return yield* store.saveWorkPlan(
+      input,
+      hash,
+      {
+        planId: input.planId ?? (yield* randomUuidV4),
+        wpIds,
+      },
+      DateTime.formatIso(yield* DateTime.now),
+    );
+  });
+
+  const readReservations: PmService["Service"]["readReservations"] = Effect.fn(
+    "PmService.readReservations",
+  )(function* (input) {
+    if (input.environmentId !== serviceOptions?.localEnvironmentId)
+      return yield* new PmWorkPlanError({ reason: "unavailable" });
+    return yield* store.readReservations(input);
+  });
+  const changeReservation: PmService["Service"]["changeReservation"] = Effect.fn(
+    "PmService.changeReservation",
+  )(function* (input) {
+    if (input.environmentId !== serviceOptions?.localEnvironmentId)
+      return yield* new PmWorkPlanError({ reason: "unavailable" });
+    const hash = NodeCrypto.createHash("sha256").update(stableStringify(input)).digest("hex");
+    return yield* store.changeReservation(input, hash, ThreadId.make(yield* randomUuidV4));
+  });
+
+  const readWorklog: PmService["Service"]["readWorklog"] = Effect.fn("PmService.readWorklog")(
+    function* (input) {
+      if (input.environmentId !== serviceOptions?.localEnvironmentId)
+        return yield* new PmWorkPlanError({ reason: "unavailable" });
+      return yield* store.readWorklog(input);
+    },
+  );
+  const linkWorklog: PmService["Service"]["linkWorklog"] = Effect.fn("PmService.linkWorklog")(
+    function* (input) {
+      if (input.environmentId !== serviceOptions?.localEnvironmentId)
+        return yield* new PmWorkPlanError({ reason: "unavailable" });
+      yield* store.linkWorklog(input);
+    },
+  );
+
   return PmService.of({
+    readReservations,
+    changeReservation,
+    listWorkPlans: store.listWorkPlans,
+    getWorkPlan: store.getWorkPlan,
+    saveWorkPlan,
     workerRegistrations: Stream.fromQueue(registrations),
     setThreadRole,
     getConfig,
     resolveDelegationIsolation,
     setKillSwitch,
     getBoardSnapshot,
+    readWorklog,
+    linkWorklog,
     buildTurnContextPrefix,
     buildWorkerBrief,
     dispatchBatch,

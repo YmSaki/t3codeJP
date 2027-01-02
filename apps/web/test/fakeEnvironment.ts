@@ -635,6 +635,7 @@ export function installFakeEnvironment(
   options?: {
     readonly acceptCommands?: boolean;
     readonly fileAttachments?: { readonly maxUploadBytes: number };
+    readonly pmWorkPlans?: boolean;
     readonly requiredWorktreeBootstrap?: boolean;
     readonly keybindings?: ResolvedKeybindingsConfig;
     readonly extraProjects?: ReadonlyArray<
@@ -663,6 +664,7 @@ export function installFakeEnvironment(
       ...config.environment,
       capabilities: {
         ...config.environment.capabilities,
+        ...(options?.pmWorkPlans ? { pmWorkPlans: true } : {}),
         ...(options?.fileAttachments ? { fileAttachments: options.fileAttachments } : {}),
         requiredWorktreeBootstrap: options?.requiredWorktreeBootstrap ?? false,
       },

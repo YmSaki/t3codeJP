@@ -1,5 +1,16 @@
-import { AuthOrchestrationOperateScope, type AuthSessionState } from "@t3tools/contracts/auth";
-import { EnvironmentId, NodeId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import {
+  AuthOrchestrationReadScope,
+  AuthOrchestrationOperateScope,
+  type AuthSessionState,
+} from "@t3tools/contracts/auth";
+import {
+  CommandId,
+  EnvironmentId,
+  NodeId,
+  ProjectId,
+  ThreadId,
+} from "@t3tools/contracts/baseSchemas";
+import { IssueTrackerKind } from "@t3tools/contracts/issue";
 import { WS_METHODS } from "@t3tools/contracts/rpc";
 import type {
   PmBoardDelegatedTask,
@@ -26,6 +37,8 @@ import {
   buildPmStopAllInput,
   countActivePmWorkers,
   createPmBoardEnvironmentAtoms,
+  pmPlanLink,
+  pmThreadLinks,
   pmBoardDelegations,
   stoppedDelegatedTaskCount,
 } from "./pmBoard.ts";
@@ -54,6 +67,91 @@ const sessionsAtom = Atom.family((_id: EnvironmentId) =>
 const envId = EnvironmentId.make("env-pm");
 const pmThreadId = ThreadId.make("thread-pm");
 const projId = ProjectId.make("proj-pm");
+
+it("keeps unscoped plan references as text and preserves every explicit destination", () => {
+  const references = [
+    "https://github.com/one/app/issues/7",
+    "https://github.com/two/app/issues/7",
+    "https://github.com/one/app/pull/7",
+    "https://gitlab.com/one/app/-/merge_requests/7",
+    "https://cursor.com/codebase/acme/widgets/pull/42",
+  ];
+  expect(references.map(pmPlanLink)).toEqual(references);
+  for (const ref of [
+    "#7",
+    "one/app#7",
+    "javascript:alert(1)",
+    "https://[",
+    "https://github.com@evil.invalid/one/app/pull/7",
+    "https://name:token@github.com/one/app/issues/7",
+    "https://github.com.evil.invalid/one/app/pull/7",
+    "https://github.com/one/app/issues/0",
+    "https://github.com/one/app/../other/pull/7",
+    "https://github.com/one/app",
+  ])
+    expect(pmPlanLink(ref)).toBeNull();
+});
+
+it("only opens matching links already on the selected thread", () => {
+  const issue = {
+    projectId: projId,
+    host: "github.com",
+    tracker: IssueTrackerKind.make("github"),
+    scope: "one/app",
+    key: "7",
+    displayKey: "#7",
+    title: "Update",
+    source: "manual",
+    url: "https://github.com/one/app/issues/7",
+    linkedAt: "2026-01-01T00:00:00Z",
+  } as const;
+  const pr = {
+    host: "github.com",
+    repository: "one/app",
+    number: 7,
+    source: "created",
+    url: "https://github.com/one/app/pull/7",
+    linkedAt: issue.linkedAt,
+    snapshot: null,
+    stack: null,
+  } as const;
+  const origin = {
+    ...pr,
+    host: "origin.cursor.com",
+    repository: "acme/widgets",
+    number: 42,
+    url: "https://cursor.com/codebase/acme/widgets/pull/42",
+  };
+  const forgejo = { ...pr, host: "codeberg.org", url: "https://codeberg.org/one/app/pulls/7" };
+  expect(pmThreadLinks(null)).toEqual([]);
+  expect(
+    pmThreadLinks({
+      issues: [
+        issue,
+        { ...issue, url: "https://github.com/two/app/issues/7" },
+        { ...issue, url: "https://example.org/one/app/issues/7" },
+        { ...issue, host: "gitlab.com", url: "https://gitlab.com/one/app/issues/7" },
+      ],
+      pullRequests: [
+        pr,
+        origin,
+        forgejo,
+        { ...forgejo, url: "https://another.invalid/one/app/pulls/7" },
+        {
+          ...origin,
+          host: "github.com",
+          number: 43,
+          url: "https://cursor.com/codebase/acme/widgets/pull/43",
+        },
+        { ...pr, url: "https://github.com/two/app/pull/7" },
+        { ...pr, url: "https://github.com/one/app/pull/8" },
+        { ...pr, host: "gitlab.com", url: "https://gitlab.com/one/app/pull/7" },
+        { ...pr, host: "different.invalid", url: "https://other.invalid/one/app/pull/7" },
+        { ...pr, source: "stack-dismissed", number: 9, url: "https://github.com/one/app/pull/9" },
+      ],
+    }),
+  ).toEqual([issue.url, pr.url, origin.url, forgejo.url]);
+});
 
 const basePolicy: PmWorkerPolicy = {
   maxConcurrentWorkers: 3,
@@ -86,6 +184,8 @@ function createTestBoardAtoms() {
     const calls: Array<string> = [];
 
     const client = {
+      [WS_METHODS.pmChangeReservation]: () => Effect.sync(() => calls.push("reserve")),
+      [WS_METHODS.pmSaveWorkPlan]: () => Effect.sync(() => calls.push("save")),
       [WS_METHODS.pmGetBoard]: () =>
         Effect.sync(() => {
           boardReads += 1;
@@ -216,6 +316,58 @@ describe("createPmBoardEnvironmentAtoms", () => {
       );
       expect(AsyncResult.isSuccess(resetExit)).toBe(true);
       expect(calls).toEqual(["stopAll", "killSwitch:false"]);
+      const permission = atoms.saveWorkPlan.permissionAtom(envId);
+      const reservePermission = atoms.changeReservation.permissionAtom(envId);
+      expect(registry.get(reservePermission)).toBe(true);
+      expect(registry.get(permission)).toBe(true);
+      registry.set(
+        sessionsAtom(envId),
+        AsyncResult.success({ ...grantedSession, permissions: [AuthOrchestrationReadScope] }),
+      );
+      expect(registry.get(permission)).toBe(false);
+      expect(registry.get(reservePermission)).toBe(false);
+      const reserve = yield* Effect.promise(() =>
+        runAtomCommand(
+          registry,
+          atoms.changeReservation,
+          {
+            environmentId: envId,
+            input: {
+              environmentId: envId,
+              pmThreadId,
+              planId: "plan",
+              wpId: "wp",
+              commandId: CommandId.make("reserve"),
+              action: "reserve",
+              revision: 1,
+              expectedVersion: 0,
+            },
+          },
+          { reportFailure: false },
+        ),
+      );
+      expect(AsyncResult.isFailure(reserve)).toBe(true);
+      expect(calls).not.toContain("reserve");
+      const denied = yield* Effect.promise(() =>
+        runAtomCommand(
+          registry,
+          atoms.saveWorkPlan,
+          {
+            environmentId: envId,
+            input: {
+              pmThreadId,
+              planId: null,
+              expectedRevision: 0,
+              commandId: CommandId.make("blocked"),
+              title: "Plan",
+              packages: [],
+            },
+          },
+          { reportFailure: false },
+        ),
+      );
+      expect(AsyncResult.isFailure(denied)).toBe(true);
+      expect(calls).not.toContain("save");
     }).pipe(Effect.scoped),
   );
 

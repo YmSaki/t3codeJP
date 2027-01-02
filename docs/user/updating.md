@@ -118,10 +118,11 @@ before continuing an important older thread.
 
 ## Database compatibility
 
-This update preserves T3CodeJP migrations through 134 and upgrades the database
-to migration 205. For an upstream T3 Code database with a separate migration
-history, direct import supports the complete history ending at migration 117.
-Do not rename migration entries to make another version match.
+Each release checks the database history and applies its own pending migrations.
+For a [direct import from upstream](./install.md#keep-upstream-installed-or-move-its-data),
+T3CodeJP recognizes the complete T3 Code v0.1.12 history ending at migration 117.
+The number alone is insufficient. Do not edit migration entries to make another
+version match.
 
 If the server rejects the migration history, stop and check that you selected
 the correct T3 home. To go back to the previous version, stop all instances,
@@ -144,6 +145,25 @@ If the matching fork release is unavailable, open the bundled web client on
 the server's URL. T3CodeJP supports fork clients paired to fork servers. An
 upstream client on the same protocol can connect directly in some versions.
 Use each product's own releases and Connect configuration.
+
+## Web clients
+
+**Bundled web.** Open the [direct pairing URL](./remote-access.md#open-t3-code-in-a-browser)
+from the desktop or server that hosts your work. After updating that host,
+reload the page. If the page fails, check the host's version and open its
+current URL in a fresh tab. [Restore the host](#restore-a-previous-version-and-its-data)
+only if the host itself needs to go back.
+
+**Hosted web.** If your operator provides a hosted T3CodeJP address, open it
+and connect to your server over HTTPS or through the configured T3 Connect
+account. Reload to pick up a deployment. In **Settings → About → Update track**,
+choose **Latest** for Stable or **Nightly** for the Nightly build.
+This choice applies to the hosted client in that browser. It leaves
+the server version unchanged.
+
+If a channel switch breaks access, return to the previous channel if available
+or use the host's bundled web client. Tell the operator which channel and
+server version failed. Keep pairing URLs and sign-in codes private.
 
 ## Update a connected server
 
@@ -190,6 +210,12 @@ update can roll back to the previous version. If the update still fails:
 3. If the new version is installed and fails to start, restore the previous
    version and its data together.
 
+For a [background service](./background-service.md#manage-the-service), check
+`t3 service status` on the host before retrying. For [desktop-managed SSH](./remote-access.md#desktop-managed-ssh),
+retry the connection once and check whether the host already had a running
+server. For [WSL](./install.md#windows-subsystem-for-linux), retry with the
+matching Linux archive if the runtime download failed.
+
 Only one server can use a T3 home directory at a time. If startup reports that
 another server owns it, stop that server before retrying, or use a separate home
 directory and pair with the running server.
@@ -206,8 +232,10 @@ directory and pair with the running server.
    [Install T3CodeJP](./install.md#command-line). For a server run directly from
    an archive, start the retained version with the same arguments and home.
    Run `t3 service install` with the restored home if you used a background service.
-4. Check that your threads, settings, and attachments are present, then
-   reconnect your clients. Keep the newer copy until recovery is complete.
+4. Check the running version, open a saved thread and attachment, and verify
+   settings and provider access. Reconnect one client and open the same thread
+   before reconnecting the others. Keep the newer copy for any work done since
+   the backup.
 
 Restoring a backup returns the server to the state captured in that backup.
 `t3 update --allow-downgrade` changes the installed version when the database
@@ -271,6 +299,15 @@ status and refresh it again.
 
 ## Mobile updates
 
+[Fork mobile distribution](./install.md#mobile-app) is in preparation. For a
+fork build provided by your operator, get native app updates from that same
+distributor. A compatible over-the-air update can change the app's JavaScript.
+If the app stops connecting, open the host's bundled web client while the
+operator restores a compatible build. Keep the installed app and its local
+data until you have checked access to your saved threads.
+
+### Update the server from a phone
+
 On a compatible mobile build, you can update an environment from
 **Settings → Environments**. Select it and use **Check for updates** to find the
 latest release on its current channel that is published for the environment's
@@ -286,8 +323,3 @@ there before refreshing to find newer versions. The same setting controls whethe
 T3 Code downloads model catalog updates, so with it off new models may not appear
 until you enable it and refresh provider status. If the server's `settings.json`
 is invalid, both preferences stay off until the file is fixed.
-
-Fork mobile distribution is in preparation. If a mobile or hosted client can no
-longer connect after an update, use the server's bundled web client in your
-browser while a compatible client is being restored. [Install T3CodeJP](./install.md)
-lists the available fork clients.

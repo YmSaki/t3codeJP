@@ -32,74 +32,8 @@ export const UPSTREAM_REFERENCE_BASELINE: ReadonlyArray<{
   readonly tracking: Tracking;
 }> = [
   {
-    file: "apps/marketing/astro.config.mjs",
-    refs: { "t3.codes": 1 },
-    reason: MARKETING,
-    tracking: ["#137"],
-  },
-  {
     file: "apps/marketing/public/robots.txt",
     refs: { "t3.codes": 1 },
-    reason: MARKETING,
-    tracking: ["#137"],
-  },
-  {
-    file: "apps/marketing/src/i18n/de.ts",
-    refs: { "t3.codes": 1 },
-    reason: MARKETING,
-    tracking: ["#137"],
-  },
-  {
-    file: "apps/marketing/src/i18n/en.ts",
-    refs: { "t3.codes": 1 },
-    reason: MARKETING,
-    tracking: ["#137"],
-  },
-  {
-    file: "apps/marketing/src/i18n/es.ts",
-    refs: { "t3.codes": 1 },
-    reason: MARKETING,
-    tracking: ["#137"],
-  },
-  {
-    file: "apps/marketing/src/i18n/fr.ts",
-    refs: { "t3.codes": 1 },
-    reason: MARKETING,
-    tracking: ["#137"],
-  },
-  {
-    file: "apps/marketing/src/i18n/ja.ts",
-    refs: { "t3.codes": 1 },
-    reason: MARKETING,
-    tracking: ["#137"],
-  },
-  {
-    file: "apps/marketing/src/i18n/ko.ts",
-    refs: { "t3.codes": 1 },
-    reason: MARKETING,
-    tracking: ["#137"],
-  },
-  {
-    file: "apps/marketing/src/i18n/pt-BR.ts",
-    refs: { "t3.codes": 1 },
-    reason: MARKETING,
-    tracking: ["#137"],
-  },
-  {
-    file: "apps/marketing/src/i18n/ru.ts",
-    refs: { "t3.codes": 1 },
-    reason: MARKETING,
-    tracking: ["#137"],
-  },
-  {
-    file: "apps/marketing/src/i18n/zh.ts",
-    refs: { "t3.codes": 1 },
-    reason: MARKETING,
-    tracking: ["#137"],
-  },
-  {
-    file: "apps/marketing/src/lib/releases.ts",
-    refs: { "pingdotgg/t3code": 1 },
     reason: MARKETING,
     tracking: ["#137"],
   },
@@ -116,38 +50,8 @@ export const UPSTREAM_REFERENCE_BASELINE: ReadonlyArray<{
     tracking: ["#137"],
   },
   {
-    file: "apps/marketing/src/lib/stats.ts",
-    refs: { "pingdotgg/t3code": 1 },
-    reason: MARKETING,
-    tracking: ["#137"],
-  },
-  {
-    file: "apps/marketing/src/pages/404.astro",
-    refs: { "t3.codes": 2 },
-    reason: MARKETING,
-    tracking: ["#137"],
-  },
-  {
-    file: "apps/marketing/src/pages/95.astro",
-    refs: { "t3.codes": 1 },
-    reason: MARKETING,
-    tracking: ["#137"],
-  },
-  {
-    file: "apps/marketing/src/pages/[...locale]/download.astro",
-    refs: { "t3.codes": 4 },
-    reason: MARKETING,
-    tracking: ["#137"],
-  },
-  {
-    file: "apps/marketing/src/pages/[...locale]/index.astro",
-    refs: { "pingdotgg/t3code": 4 },
-    reason: MARKETING,
-    tracking: ["#137"],
-  },
-  {
     file: "apps/marketing/src/pages/llms.txt.ts",
-    refs: { "t3.codes": 1, "app.t3.codes": 2 },
+    refs: { "app.t3.codes": 1 },
     reason: MARKETING,
     tracking: ["#137"],
   },
@@ -177,8 +81,8 @@ export const UPSTREAM_REFERENCE_BASELINE: ReadonlyArray<{
   },
   {
     file: "packages/contracts/src/t3ProjectFile.ts",
-    refs: { "t3.codes": 2 },
-    reason: BRAND,
+    refs: { "t3.codes": 1 },
+    reason: "Keep the published t3.json schema identifier for editor compatibility.",
     tracking: ["#137"],
   },
   {

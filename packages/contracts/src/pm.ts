@@ -7,6 +7,7 @@ import {
   NodeId,
   NonNegativeInt,
   PositiveInt,
+  RunId,
   ProjectId,
   ThreadId,
   TrimmedNonEmptyString,
@@ -243,3 +244,169 @@ export class PmDispatchError extends Schema.TaggedError<PmDispatchError>()("PmDi
     return this.detail === undefined ? `${failed}.` : `${failed}: ${this.detail}`;
   }
 }
+export const PmWorkStage = Schema.Literals([
+  "unstarted",
+  "preparing",
+  "implementing",
+  "published",
+  "review",
+  "fixing",
+  "merged",
+  "closed",
+]);
+export type PmWorkStage = typeof PmWorkStage.Type;
+
+const planText = TrimmedNonEmptyString.check(Schema.isMaxLength(4096));
+const planKey = TrimmedNonEmptyString.check(Schema.isMaxLength(128));
+export const PlannedMinutes = PositiveInt.check(
+  Schema.isLessThanOrEqualTo(Math.floor(Number.MAX_SAFE_INTEGER / 60_000)),
+);
+const workPackageFields = {
+  key: planKey.check(Schema.isPattern(/^[^,]+$/u)),
+  plannedMinutes: Schema.optionalKey(Schema.NullOr(PlannedMinutes)),
+  title: planText,
+  path: Schema.Array(planKey.check(Schema.isPattern(/^[^/]+$/u))).check(Schema.isMaxLength(16)),
+  requirement: planText,
+  specification: planText,
+  dependencies: Schema.Array(planKey).check(Schema.isMaxLength(256)),
+  issues: Schema.Array(planText.check(Schema.isPattern(/^[^,]+$/u))).check(
+    Schema.isMaxLength(64),
+    // Allow full URLs without increasing the previous per-package budget of 64 short references.
+    Schema.makeFilter((items) => items.reduce((size, item) => size + item.length, 0) <= 64 * 128),
+  ),
+  stage: PmWorkStage,
+  waiting: Schema.NullOr(planText),
+  withdrawn: Schema.Boolean,
+};
+
+export const PmWorkPackage = Schema.Struct({ wpId: planKey, ...workPackageFields });
+export type PmWorkPackage = typeof PmWorkPackage.Type;
+export const PmSaveWorkPlanInput = Schema.Struct({
+  pmThreadId: ThreadId,
+  commandId: CommandId,
+  planId: Schema.NullOr(planKey),
+  expectedRevision: NonNegativeInt,
+  title: planText,
+  packages: Schema.Array(
+    Schema.Struct({
+      wpId: Schema.NullOr(planKey),
+      ...workPackageFields,
+    }),
+  ).check(Schema.isMinLength(1), Schema.isMaxLength(256)),
+});
+export type PmSaveWorkPlanInput = typeof PmSaveWorkPlanInput.Type;
+
+export const PmGetWorkPlanInput = Schema.Struct({
+  pmThreadId: ThreadId,
+  planId: planKey,
+  revision: Schema.optional(PositiveInt),
+});
+export type PmGetWorkPlanInput = typeof PmGetWorkPlanInput.Type;
+
+export const PmWorkPlanSummary = Schema.Struct({
+  pmThreadId: ThreadId,
+  planId: planKey,
+  revision: PositiveInt,
+  updatedAt: IsoDateTime,
+  title: planText,
+  total: NonNegativeInt,
+  counts: Schema.Array(Schema.Struct({ stage: PmWorkStage, count: PositiveInt })),
+});
+export type PmWorkPlanSummary = typeof PmWorkPlanSummary.Type;
+export const PmWorkPlan = Schema.Struct({
+  ...PmWorkPlanSummary.fields,
+  packages: Schema.Array(PmWorkPackage),
+});
+export type PmWorkPlan = typeof PmWorkPlan.Type;
+
+export class PmWorkPlanError extends Schema.TaggedError<PmWorkPlanError>()("PmWorkPlanError", {
+  reason: Schema.Literals(["unavailable", "conflict", "invalid", "dependency", "storage"]),
+}) {}
+
+export const PmWorklogTarget = Schema.Struct({
+  pmThreadId: ThreadId,
+  planId: planKey,
+  revision: PositiveInt,
+  wpId: planKey,
+});
+export type PmWorklogTarget = typeof PmWorklogTarget.Type;
+
+const PmWorklogChoice = Schema.Struct({
+  ...PmWorklogTarget.fields,
+  pmTitle: Schema.String,
+  planTitle: planText,
+  key: planKey,
+  title: planText,
+});
+export const PmReadWorklog = Schema.Struct({
+  environmentId: EnvironmentId,
+  runIds: Schema.Array(RunId).check(Schema.isMinLength(1)),
+  includeChoices: Schema.Boolean,
+});
+export type PmReadWorklog = typeof PmReadWorklog.Type;
+export const PmLinkWorklog = Schema.Struct({
+  environmentId: EnvironmentId,
+  runId: RunId,
+  expectedVersion: NonNegativeInt,
+  target: Schema.NullOr(PmWorklogTarget),
+  unlink: Schema.Boolean,
+});
+export type PmLinkWorklog = typeof PmLinkWorklog.Type;
+
+export const PmWorklogSnapshot = Schema.Struct({
+  choices: Schema.Array(PmWorklogChoice),
+  runs: Schema.Array(
+    Schema.Struct({
+      runId: RunId,
+      version: NonNegativeInt,
+      wp: Schema.NullOr(
+        Schema.Union([
+          Schema.Literal("ownerDeleted"),
+          Schema.Struct({ ...PmWorklogChoice.fields, withdrawn: Schema.Literal(true) }),
+          Schema.Struct({
+            ...PmWorklogChoice.fields,
+            withdrawn: Schema.Literal(false),
+            plannedMinutes: Schema.NullOr(PlannedMinutes),
+            actualMs: NonNegativeInt,
+            differenceMs: Schema.NullOr(Schema.Int),
+            running: Schema.Boolean,
+          }),
+        ]),
+      ),
+    }),
+  ),
+});
+export type PmWorklogSnapshot = typeof PmWorklogSnapshot.Type;
+
+export const canReserveWorkPackage = (wp: PmWorkPackage) =>
+  !wp.withdrawn && wp.stage !== "closed" && wp.stage !== "merged";
+
+export const PmReadReservations = Schema.Struct({
+  environmentId: EnvironmentId,
+  pmThreadId: ThreadId,
+  planId: planKey,
+});
+export type PmReadReservations = typeof PmReadReservations.Type;
+
+export const PmChangeReservation = Schema.Struct({
+  ...PmReadReservations.fields,
+  commandId: CommandId,
+  wpId: planKey,
+  revision: PositiveInt,
+  expectedVersion: NonNegativeInt,
+  action: Schema.Literals(["reserve", "release"]),
+});
+export type PmChangeReservation = typeof PmChangeReservation.Type;
+
+export const PmWorkReservation = Schema.Struct({
+  wpId: planKey,
+  version: PositiveInt,
+  target: Schema.NullOr(
+    Schema.Struct({
+      parentThreadId: ThreadId,
+      projectId: ProjectId,
+      branch: planKey,
+    }),
+  ),
+});
+export type PmWorkReservation = typeof PmWorkReservation.Type;

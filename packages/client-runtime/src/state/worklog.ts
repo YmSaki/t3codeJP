@@ -3,7 +3,7 @@ import type {
   WorklogFilter,
   WorklogPeerSyncStatus,
 } from "@t3tools/contracts/worklog";
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { RunId, type EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { WS_METHODS } from "@t3tools/contracts/rpc";
 import {
   deduplicateWorklogEntries,
@@ -26,6 +26,10 @@ import * as Effect from "effect/Effect";
 import * as Atom from "effect/reactivity/Atom";
 import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
 
+import { type M, msg } from "gt-i18n";
+import type { PmWorklogSnapshot } from "@t3tools/contracts/pm";
+import { formatWholeSecondsDuration } from "@t3tools/shared/orchestrationTimingCopy";
+
 import type { EnvironmentRegistry } from "../connection/registry.ts";
 import { createEnvironmentRpcCommand, createEnvironmentRpcQueryAtomFamily } from "./runtime.ts";
 
@@ -33,6 +37,42 @@ export {
   isWorklogHistoryEmpty,
   resolveWorklogEnvironmentSelection,
 } from "./worklogSelection.core.ts";
+
+export function worklogComparisonRows(
+  wp: Exclude<PmWorklogSnapshot["runs"][number]["wp"], null | "ownerDeleted">,
+  resolve: M,
+) {
+  if (wp.withdrawn) return [{ label: resolve(msg("Withdrawn")), value: "" }];
+  const duration = (ms: number) => formatWholeSecondsDuration(ms, resolve);
+  const rows = [
+    {
+      label: resolve(msg("Planned")),
+      value:
+        wp.plannedMinutes === null
+          ? resolve(msg("Not estimated"))
+          : duration(wp.plannedMinutes * 60_000),
+    },
+    { label: resolve(msg("Total active time")), value: duration(wp.actualMs) },
+  ];
+  if (wp.differenceMs !== null) {
+    const label =
+      wp.differenceMs > 0
+        ? msg("Over estimate")
+        : wp.running
+          ? msg("Remaining")
+          : wp.differenceMs === 0
+            ? msg("On estimate")
+            : msg("Under estimate");
+    rows.push({ label: resolve(label), value: duration(Math.abs(wp.differenceMs)) });
+  }
+  return rows;
+}
+
+export function worklogRunIds(entries: ReadonlyArray<WorklogCoreEntry>) {
+  return entries.flatMap((entry) =>
+    entry.source === "t3_run" && entry.runId ? [RunId.make(entry.runId)] : [],
+  );
+}
 
 export interface MergedWorklogViewModel {
   readonly entries: ReadonlyArray<WorklogCoreEntry>;
@@ -107,6 +147,18 @@ export function createWorklogEnvironmentAtoms<R, E>(
     query,
     stats,
     listIcalFeeds,
+    comparisons: createEnvironmentRpcQueryAtomFamily(runtime, {
+      label: "environment-data:worklog:comparisons",
+      tag: WS_METHODS.pmReadWorklog,
+      staleTimeMs: 0,
+      refreshIntervalMs: 60_000,
+      refreshTrigger: ({ environmentId }) => worklogRevision(environmentId),
+    }),
+    link: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:worklog:link",
+      tag: WS_METHODS.pmLinkWorklog,
+      onSuccess: ({ environmentId }, registry) => bumpWorklog(registry, environmentId),
+    }),
     backfill: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:worklog:backfill",
       tag: WS_METHODS.worklogBackfill,

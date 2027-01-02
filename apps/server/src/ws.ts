@@ -3986,6 +3986,11 @@ const layerWsRpc = (
           [WS_METHODS.metaProjectsGetRollup]: (input) => metaProjectService.getRollup(input),
           [WS_METHODS.kanbanListBoard]: (input) => kanbanService.listBoard(input),
           [WS_METHODS.kanbanMoveCard]: (input) => kanbanService.moveCard(input),
+          [WS_METHODS.pmReadReservations]: (input) => pmService.readReservations(input),
+          [WS_METHODS.pmChangeReservation]: (input) => pmService.changeReservation(input),
+          [WS_METHODS.pmListWorkPlans]: (input) => pmService.listWorkPlans(input.pmThreadId),
+          [WS_METHODS.pmGetWorkPlan]: (input) => pmService.getWorkPlan(input),
+          [WS_METHODS.pmSaveWorkPlan]: (input) => pmService.saveWorkPlan(input),
           [WS_METHODS.pmGetBoard]: (input) =>
             pmService
               .getBoardSnapshot(input.pmThreadId, { includeDelegatedTasks: true })
@@ -4068,6 +4073,8 @@ const layerWsRpc = (
             ),
           [WS_METHODS.agentSessionsImportSelected]: (input) =>
             unifiedImportService.importSelected(input),
+          [WS_METHODS.pmReadWorklog]: (input) => pmService.readWorklog(input),
+          [WS_METHODS.pmLinkWorklog]: (input) => pmService.linkWorklog(input),
           [WS_METHODS.worklogQuery]: (input) => worklogService.queryWorklog(input),
           [WS_METHODS.worklogGetStats]: (input) => worklogService.getStats(input),
           [WS_METHODS.worklogBackfill]: (input) =>

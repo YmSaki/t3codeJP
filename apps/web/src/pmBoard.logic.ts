@@ -1,3 +1,4 @@
+import { pmQuestionWorkers } from "@t3tools/client-runtime/state/pmBoard";
 import type {
   PmBoardSnapshot,
   PmBoardWorkerSummary,
@@ -129,10 +130,7 @@ export function buildPmPendingInbox(
   workers: ReadonlyArray<PmBoardWorkerSummary>,
   pendingQuestions: ReadonlyArray<PmWorkerPendingQuestion>,
 ): ReadonlyArray<PmPendingInboxItem> {
-  const workersById = new Map<ThreadId, PmBoardWorkerSummary>();
-  for (const worker of workers) {
-    workersById.set(worker.threadId, worker);
-  }
+  const workersById = pmQuestionWorkers(workers);
   const itemsByThread = new Map<ThreadId, PmPendingInboxItem>();
   for (const entry of pendingQuestions) {
     const worker = workersById.get(entry.workerThreadId) ?? null;
@@ -156,7 +154,7 @@ export function buildPmPendingInbox(
         status: worker.status,
         priority: pmPendingPriority(worker.status),
         questions: [],
-        worker,
+        worker: workersById.get(worker.threadId) ?? null,
       });
     }
   }

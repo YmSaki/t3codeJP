@@ -148,6 +148,8 @@ export const ExecutionEnvironmentCapabilities = Schema.Struct({
   threadSnooze: Schema.optionalKey(Schema.Boolean),
   /** Serves `orchestration.forceStopThread`; hide Force stop where it is absent. */
   threadForceStop: Schema.optionalKey(Schema.Boolean),
+  pmWorkReservations: Schema.optionalKey(Schema.Boolean),
+  pmWorkPlans: Schema.optionalKey(Schema.Boolean),
   /** `pm.getBoard` lists direct delegated tasks and `pm.stopAllWorkers` honors `includeDelegatedTasks`. */
   pmBoardDelegatedTasks: Schema.optionalKey(Schema.Boolean),
   /** Sends `hostPressureUpdated` to config subscribers that ask for it. */
@@ -177,6 +179,7 @@ export const ExecutionEnvironmentCapabilities = Schema.Struct({
   /** Honors `enablePreviewTunnel`; hide the switch where absent, since the tunnel stays on there. */
   previewTunnelSetting: Schema.optionalKey(Schema.Boolean),
   metaProjectAppearance: Schema.optionalKey(Schema.Boolean),
+  pmWorklog: Schema.optionalKey(Schema.Boolean),
   threadPullRequests: Schema.optionalKey(Schema.Boolean),
   /** Serves `sessionMonitor.set` and `sessionMonitor.subscribe`; hide the monitor where absent. */
   sessionMonitor: Schema.optionalKey(Schema.Boolean),

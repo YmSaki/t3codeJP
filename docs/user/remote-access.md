@@ -626,6 +626,36 @@ copy. The Worklog page lists each machine it sees only through a link and when
 that machine last synced (in the filter menu on web and desktop). A machine on
 an older version that cannot share its worklog is marked as needing an update.
 
+### Open related work from the PM Board
+
+Select a worker or delegated task to open its thread. The board also shows
+issue and pull request links from threads you can read when their details
+are available. A task without a thread has no thread to open.
+
+To add links to a work package, edit the plan on web or desktop. Paste full
+HTTPS issue or pull request URLs from supported public hosts, separated by
+commas. A number like `#7` stays plain text because the plan can cover more
+than one repository.
+
+For links longer than 128 characters, update the machine hosting the plan and
+the clients that open it first. Older versions cannot save or read plans that
+contain those links. Each work package accepts up to 64 references, with a
+limit of 4,096 characters per reference and 8,192 characters in total.
+
+### Compare a work package with its estimate
+
+Connect directly to the machine that owns the plan and the runs. On web or
+desktop, enter a whole number of minutes in the PM plan and save it. Clear the
+field to remove the estimate. In Worklog, open a block and choose **Link run**
+for each T3 run that belongs to the work package. To correct a link, unlink
+the run first. If the PM thread has been deleted, you can still unlink its
+runs from Worklog and assign them to another work package.
+
+Worklog on web, desktop and mobile compares the current estimate with all
+linked runs, including attempts that failed or were cancelled. Overlapping
+minutes count once, even across threads. Changing the calendar range does
+not change this total. A linked machine's cached copy cannot show estimates.
+
 ### Read a linked machine's threads
 
 You can read a thread on a linked machine without connecting this app to it. Open

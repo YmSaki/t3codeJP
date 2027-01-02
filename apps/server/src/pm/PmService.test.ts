@@ -1,3 +1,6 @@
+import * as NodeServices from "@effect/platform-node/NodeServices";
+import * as FileSystem from "effect/FileSystem";
+import * as Path from "effect/Path";
 import { expect, it } from "@effect/vitest";
 import {
   CommandId,
@@ -15,6 +18,7 @@ import type {
   OrchestrationV2Run,
 } from "@t3tools/contracts/orchestrationV2";
 import {
+  type PmSaveWorkPlanInput,
   PmDispatchError,
   type PmWorkerPolicy,
   type WorkerContextBrief,
@@ -35,6 +39,8 @@ import { runPmWorkerStatusSync } from "./PmRuntimeWiring.ts";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import type { DirectAppOwnedTaskSummary } from "../orchestration-v2/ProjectionStore.ts";
+import migrate207 from "../persistence/Migrations/207_PmWorkPlans.ts";
+import { runMigrations } from "../persistence/Migrations.ts";
 import migrate107 from "../persistence/Migrations/107_PmOrchestration.ts";
 import migrate112 from "../persistence/Migrations/112_PmDispatchIdempotency.ts";
 import * as PmService from "./PmService.ts";
@@ -72,8 +78,8 @@ const members = [
   { environmentId: envLocal, projectId: projApi, role: "backend", name: "t3-api" },
 ];
 
-const makeTestLayer = (options?: PmService.PmServiceOptions) => {
-  const sqliteLayer = NodeSqliteClient.layer({ filename: ":memory:" });
+const makeTestLayer = (options?: PmService.PmServiceOptions, filename = ":memory:") => {
+  const sqliteLayer = NodeSqliteClient.layer({ filename });
   const storeLayer = PmStore.layer.pipe(Layer.provideMerge(sqliteLayer));
   return PmService.makeLayer(options).pipe(Layer.provideMerge(storeLayer));
 };
@@ -1033,3 +1039,452 @@ it.effect("lists and stops the PM thread's delegated tasks only when asked", () 
     expect(state.calls[1]).toEqual(["task-queued"]);
   }).pipe(Effect.provide(makeTestLayer(state.options)));
 });
+it.effect("keeps PM plan revisions atomic across retries, stale edits and changes of role", () =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    yield* migrate107;
+    yield* migrate112;
+    const pm = yield* PmService.PmService;
+    yield* pm.setThreadRole({ threadId: pmThreadId, role: "pm" });
+    yield* migrate207;
+    yield* sql`CREATE TABLE orchestration_v2_projection_threads (thread_id TEXT PRIMARY KEY, deleted_at TEXT)`;
+    const references = [
+      `https://github.com/${"owner".repeat(7)}/${"repository".repeat(9)}/issues/156`,
+      `https://gitlab.com/${"group/".repeat(18)}project/-/merge_requests/163`,
+    ];
+    const request: PmSaveWorkPlanInput = {
+      pmThreadId,
+      commandId: CommandId.make("plan-create"),
+      planId: null,
+      expectedRevision: 0,
+      title: "Release",
+      packages: ["156", "157", "158", "159", "160", "161"].map((key, i) => ({
+        wpId: null,
+        key,
+        title: key,
+        path: ["Web"],
+        requirement: "Accessible",
+        specification: "Keyboard support",
+        dependencies: i === 0 ? [] : ["156"],
+        issues: i === 0 ? references : [i === 1 ? "#156" : "#" + key],
+        stage: i === 0 ? "review" : i === 1 || i === 4 ? "implementing" : "preparing",
+        waiting: i === 2 ? "Install" : null,
+        withdrawn: false,
+      })),
+    };
+    expect((yield* Effect.flip(pm.saveWorkPlan(request))).reason).toBe("unavailable");
+    yield* sql`INSERT INTO orchestration_v2_projection_threads (thread_id) VALUES (${pmThreadId}), (${otherPmThreadId})`;
+    expect(yield* pm.listWorkPlans(pmThreadId)).toEqual([]);
+    const [first, retry] = yield* Effect.all([pm.saveWorkPlan(request), pm.saveWorkPlan(request)], {
+      concurrency: "unbounded",
+    });
+    expect(retry).toEqual(first);
+    expect(first.total).toBe(6);
+    expect(first.counts).toEqual([
+      { stage: "review", count: 1 },
+      { stage: "implementing", count: 2 },
+      { stage: "preparing", count: 3 },
+    ]);
+    expect(new Set(first.packages.map((wp) => wp.wpId)).size).toBe(6);
+    expect((yield* Effect.flip(pm.saveWorkPlan({ ...request, title: "Different" }))).reason).toBe(
+      "conflict",
+    );
+    const edit = {
+      ...request,
+      commandId: CommandId.make("edit"),
+      planId: first.planId,
+      expectedRevision: 1,
+      packages: first.packages,
+    };
+    const changeFirst = (patch: Partial<(typeof first.packages)[number]>) => [
+      { ...first.packages[0]!, ...patch },
+      ...first.packages.slice(1),
+    ];
+    for (const dependencies of [["157"], ["156"], ["404"]]) {
+      expect(
+        (yield* Effect.flip(pm.saveWorkPlan({ ...edit, packages: changeFirst({ dependencies }) })))
+          .reason,
+      ).toBe("dependency");
+    }
+    expect(
+      (yield* Effect.flip(pm.saveWorkPlan({ ...edit, packages: changeFirst({ wpId: "foreign" }) })))
+        .reason,
+    ).toBe("invalid");
+    const updated = {
+      ...edit,
+      packages: changeFirst({ stage: "fixing", specification: "Tab order" }),
+    };
+    const results = yield* Effect.forEach(
+      ["a", "b"],
+      (id) => Effect.result(pm.saveWorkPlan({ ...updated, commandId: CommandId.make(id) })),
+      { concurrency: "unbounded" },
+    );
+    expect(results.map((r) => r._tag).sort()).toEqual(["Failure", "Success"]);
+    const lookup = { pmThreadId, planId: first.planId };
+    const latest = yield* pm.getWorkPlan(lookup);
+    expect(latest.revision).toBe(2);
+    expect(latest.total).toBe(6);
+    expect(latest.packages).toEqual(updated.packages);
+    expect(latest.packages[0]?.issues).toEqual(references);
+    expect(yield* pm.saveWorkPlan(request)).toEqual(first);
+    expect(yield* pm.getWorkPlan({ ...lookup, revision: 1 })).toEqual(first);
+    yield* pm.setThreadRole({ threadId: otherPmThreadId, role: "pm" });
+    expect(
+      (yield* Effect.flip(pm.getWorkPlan({ ...lookup, pmThreadId: otherPmThreadId }))).reason,
+    ).toBe("unavailable");
+    yield* pm.setThreadRole({ threadId: pmThreadId, role: "standard" });
+    expect((yield* Effect.flip(pm.listWorkPlans(pmThreadId))).reason).toBe("unavailable");
+    expect((yield* Effect.flip(pm.saveWorkPlan(request))).reason).toBe("unavailable");
+    yield* pm.setThreadRole({ threadId: pmThreadId, role: "pm" });
+    const completed = yield* pm.saveWorkPlan({
+      ...edit,
+      expectedRevision: 2,
+      packages: latest.packages.map((wp, i) =>
+        i === 0
+          ? { ...wp, stage: "merged" }
+          : i === 1
+            ? { ...wp, stage: "closed" }
+            : i === 2
+              ? { ...wp, withdrawn: true }
+              : wp,
+      ),
+    });
+    expect(yield* pm.listWorkPlans(pmThreadId)).toMatchObject([
+      {
+        total: 5,
+        revision: 3,
+        counts: [
+          { stage: "merged", count: 1 },
+          { stage: "closed", count: 1 },
+          { stage: "preparing", count: 2 },
+          { stage: "implementing", count: 1 },
+        ],
+      },
+    ]);
+    expect(
+      (yield* Effect.flip(
+        pm.saveWorkPlan({
+          ...edit,
+          commandId: CommandId.make("revert"),
+          expectedRevision: completed.revision,
+        }),
+      )).reason,
+    ).toBe("invalid");
+    yield* sql`UPDATE orchestration_v2_projection_threads SET deleted_at='deleted'`;
+    expect((yield* Effect.flip(pm.getWorkPlan(lookup))).reason).toBe("unavailable");
+  }).pipe(Effect.provide(makeTestLayer())),
+);
+
+it.effect(
+  "links local runs to the current work package and preserves comparisons across revisions and retries",
+  () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const pm = yield* PmService.PmService;
+      yield* runMigrations({ toMigrationInclusive: 207 });
+      yield* sql`
+      INSERT INTO orchestration_v2_projection_threads (
+        thread_id, project_id, title, default_provider, runtime_mode, interaction_mode,
+        created_at, updated_at, payload_json
+      ) VALUES (
+        ${pmThreadId}, 'project', 'PM', 'codex', 'agent', 'interactive',
+        '2027-01-01T00:00:00Z','2027-01-01T00:00:00Z','{}'
+      )
+    `;
+      yield* pm.setThreadRole({ threadId: pmThreadId, role: "pm" });
+      const entry = {
+        wpId: null,
+        key: "WP1",
+        title: "Ship",
+        path: [],
+        requirement: "Release",
+        specification: "Sign",
+        dependencies: [],
+        issues: [],
+        stage: "implementing",
+        waiting: null,
+        withdrawn: false,
+      } as const;
+      const input = {
+        pmThreadId,
+        planId: null,
+        expectedRevision: 0,
+        title: "Delivery",
+        commandId: CommandId.make("create"),
+        packages: [entry],
+      };
+      const plan = yield* pm.saveWorkPlan(input);
+      // Revision 207 snapshots have no plannedMinutes field.
+      yield* sql`UPDATE pm_work_plan_revisions
+        SET snapshot_json = json_remove(snapshot_json, '$.packages[0].plannedMinutes')
+        WHERE plan_id = ${plan.planId}`;
+      for (const [id, start, end] of [
+        ["a", "00:00", "00:20"],
+        ["b", "00:10", "00:30"],
+      ] as const) {
+        yield* sql`
+        INSERT INTO agent_worklog_entries
+          (id,source,source_key,environment_id,provider,agent_key,run_id,thread_title,thread_role,status,started_at,ended_at,created_at,updated_at)
+        VALUES (${id},'t3_run',${"t3_run:" + id},'legacy','codex','agent',${id},'Ship','worker','completed',
+          ${"2027-01-02T" + start + ":00Z"},${"2027-01-02T" + end + ":00Z"},'2027-01-02T00:00:00Z','2027-01-02T00:30:00Z')
+      `;
+      }
+      yield* runMigrations();
+      yield* runMigrations();
+      const runId = RunId.make("a");
+      const read = { environmentId: envLocal, runIds: [runId], includeChoices: true };
+      const peer = EnvironmentId.make("peer");
+      expect((yield* Effect.flip(pm.readWorklog({ ...read, environmentId: peer }))).reason).toBe(
+        "unavailable",
+      );
+      const initial = yield* pm.readWorklog(read);
+      expect(initial.runs[0]?.wp).toBeNull();
+      const target = initial.choices[0]!;
+      yield* pm.setThreadRole({ threadId: otherPmThreadId, role: "pm" });
+      yield* sql`INSERT INTO orchestration_v2_projection_threads (
+      thread_id, project_id, title, default_provider, runtime_mode, interaction_mode,
+      created_at, updated_at, payload_json
+    ) VALUES (${otherPmThreadId},'other','Second PM','codex','agent','interactive',
+      '2027-01-01T00:00:00Z','2027-01-01T00:00:00Z','{}')`;
+      yield* pm.saveWorkPlan({ ...input, pmThreadId: otherPmThreadId });
+      const alternatives = yield* pm.readWorklog(read);
+      expect(alternatives.choices.map((c) => c.pmTitle).sort()).toEqual(["PM", "Second PM"]);
+      const other = alternatives.choices.find((c) => c.pmThreadId === otherPmThreadId)!;
+      const link = { environmentId: envLocal, runId, target, expectedVersion: 0, unlink: false };
+      expect((yield* Effect.flip(pm.linkWorklog({ ...link, environmentId: peer }))).reason).toBe(
+        "unavailable",
+      );
+      yield* Effect.flip(pm.linkWorklog({ ...link, runId: RunId.make("unknown") }));
+      yield* pm.linkWorklog(link);
+      yield* pm.linkWorklog(link);
+      expect((yield* pm.readWorklog(read)).runs[0]?.wp).toMatchObject({ plannedMinutes: null });
+      const revise = (expectedRevision: number, minutes?: number | null) =>
+        pm.saveWorkPlan({
+          ...input,
+          planId: plan.planId,
+          expectedRevision,
+          commandId: CommandId.make("edit-" + expectedRevision),
+          packages: [
+            {
+              ...entry,
+              wpId: target.wpId,
+              ...(minutes === undefined ? {} : { plannedMinutes: minutes }),
+            },
+          ],
+        });
+      yield* revise(1, 45);
+      yield* revise(2);
+      const second = { ...link, runId: RunId.make("b") };
+      yield* Effect.flip(pm.linkWorklog(second));
+      yield* pm.linkWorklog({ ...second, target: { ...target, revision: 3 } });
+      const result = yield* pm.readWorklog({ ...read, includeChoices: false });
+      expect(result.choices).toEqual([]);
+      expect(result.runs[0]?.wp).toMatchObject({
+        plannedMinutes: 45,
+        actualMs: 1_800_000,
+        differenceMs: -900_000,
+      });
+      yield* revise(3, null);
+      expect((yield* pm.readWorklog(read)).runs[0]?.wp).toMatchObject({ plannedMinutes: null });
+      yield* pm.saveWorkPlan({
+        ...input,
+        planId: plan.planId,
+        expectedRevision: 4,
+        commandId: CommandId.make("withdraw"),
+        packages: [{ ...entry, wpId: target.wpId, withdrawn: true, plannedMinutes: 60 }],
+      });
+      const withdrawn = yield* pm.readWorklog(read);
+      expect(withdrawn.choices).toEqual([other]);
+      expect(withdrawn.runs[0]?.wp).toEqual({ ...target, revision: 5, withdrawn: true });
+      const latest = { ...link, target: { ...target, revision: 5 } };
+      const unlink = { ...latest, expectedVersion: 1, unlink: true };
+      yield* pm.linkWorklog(unlink);
+      yield* pm.linkWorklog(unlink);
+      yield* Effect.flip(pm.linkWorklog(latest));
+      expect((yield* pm.readWorklog(read)).runs[0]).toEqual({ runId, version: 2, wp: null });
+      yield* Effect.flip(pm.linkWorklog({ ...latest, expectedVersion: 2 }));
+      yield* pm.linkWorklog({ ...link, target: other, expectedVersion: 2 });
+      expect((yield* pm.readWorklog(read)).runs[0]?.wp).toMatchObject({
+        pmThreadId: otherPmThreadId,
+        actualMs: 1_200_000,
+      });
+      const release = { ...link, expectedVersion: 3, target: null, unlink: true };
+      yield* Effect.flip(pm.linkWorklog(release));
+      yield* pm.setThreadRole({ threadId: otherPmThreadId, role: "standard" });
+      expect(yield* pm.readWorklog(read)).toEqual({ choices: [], runs: [] });
+      yield* Effect.flip(pm.linkWorklog(release));
+      yield* Effect.flip(
+        pm.linkWorklog({ ...link, target: other, expectedVersion: 3, unlink: true }),
+      );
+      yield* pm.setThreadRole({ threadId: otherPmThreadId, role: "pm" });
+      yield* sql`UPDATE orchestration_v2_projection_threads SET deleted_at='deleted'
+        WHERE thread_id=${otherPmThreadId}`;
+      expect(yield* pm.readWorklog(read)).toEqual({
+        choices: [],
+        runs: [{ runId, version: 3, wp: "ownerDeleted" }],
+      });
+      yield* Effect.flip(pm.linkWorklog({ ...release, environmentId: peer }));
+      yield* Effect.flip(pm.linkWorklog({ ...release, expectedVersion: 1 }));
+      yield* Effect.flip(pm.linkWorklog({ ...release, unlink: false }));
+      yield* Effect.flip(pm.linkWorklog({ ...release, target: other }));
+      yield* sql`UPDATE orchestration_v2_projection_threads SET deleted_at=NULL
+        WHERE thread_id=${otherPmThreadId}`;
+      yield* Effect.flip(pm.linkWorklog(release));
+      yield* sql`UPDATE orchestration_v2_projection_threads SET deleted_at='deleted'
+        WHERE thread_id=${otherPmThreadId}`;
+      yield* pm.linkWorklog(release);
+      yield* pm.linkWorklog(release);
+      expect((yield* pm.readWorklog(read)).runs).toEqual([{ runId, version: 4, wp: null }]);
+      yield* revise(5, 20);
+      yield* pm.linkWorklog({ ...link, target: { ...target, revision: 6 }, expectedVersion: 4 });
+      yield* Effect.flip(pm.linkWorklog(release));
+      expect((yield* pm.readWorklog(read)).runs[0]).toMatchObject({
+        version: 5,
+        wp: { pmThreadId, plannedMinutes: 20, actualMs: 1_800_000 },
+      });
+    }).pipe(Effect.provide(makeTestLayer({ localEnvironmentId: envLocal }))),
+);
+it.effect(
+  "reserves one local parent per package and fences late retries after restart and release",
+  () =>
+    Effect.gen(function* () {
+      const dir = yield* (yield* FileSystem.FileSystem).makeTempDirectoryScoped();
+      const file = (yield* Path.Path).join(dir, "pm.sqlite");
+      const open = () => Effect.provide(makeTestLayer({ localEnvironmentId: envLocal }, file));
+      const { plan, input, first } = yield* Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        const pm = yield* PmService.PmService;
+        yield* runMigrations({ toMigrationInclusive: 208 });
+        yield* sql`INSERT INTO projection_projects (project_id,title,workspace_root,scripts_json,created_at,updated_at)
+       VALUES (${projWeb},'Project','/project','[]','2027-01-01T00:00:00Z','2027-01-01T00:00:00Z')`;
+        yield* sql`INSERT INTO orchestration_v2_projection_threads
+       (thread_id,project_id,title,default_provider,runtime_mode,interaction_mode,created_at,updated_at,payload_json)
+       VALUES (${pmThreadId},${projWeb},'PM','codex','agent','interactive','2027-01-01T00:00:00Z','2027-01-01T00:00:00Z','{}')`;
+        yield* pm.setThreadRole({ threadId: pmThreadId, role: "pm" });
+        const plan = yield* pm.saveWorkPlan({
+          pmThreadId,
+          commandId: CommandId.make("plan"),
+          title: "Release",
+          planId: null,
+          expectedRevision: 0,
+          packages: ["A", "B"].map((key) => ({
+            key,
+            wpId: null,
+            path: [],
+            title: key,
+            requirement: "Read",
+            specification: "List",
+            issues: [],
+            stage: "unstarted",
+            withdrawn: false,
+            waiting: null,
+            dependencies: [],
+          })),
+        });
+        yield* runMigrations();
+        const input = {
+          pmThreadId,
+          environmentId: envLocal,
+          planId: plan.planId,
+          wpId: plan.packages[0]!.wpId,
+          revision: 1,
+          commandId: CommandId.make("reserve"),
+          action: "reserve" as const,
+          expectedVersion: 0,
+        };
+        expect(yield* pm.readReservations(input)).toEqual([]);
+        const [first, retry] = yield* Effect.all(
+          [pm.changeReservation(input), pm.changeReservation(input)],
+          { concurrency: "unbounded" },
+        );
+        expect(retry).toEqual(first);
+        expect(first.target?.projectId).toBe(projWeb);
+        expect(first.target?.parentThreadId).not.toBe(pmThreadId);
+        expect(first.target?.branch).toBeTruthy();
+        return { plan, input, first };
+      }).pipe(open());
+      yield* Effect.gen(function* () {
+        const pm = yield* PmService.PmService;
+        const sql = yield* SqlClient.SqlClient;
+        yield* runMigrations();
+        expect(yield* pm.changeReservation(input)).toEqual(first);
+        const other = { ...input, wpId: plan.packages[1]!.wpId };
+        expect((yield* Effect.flip(pm.changeReservation(other))).reason).toBe("conflict");
+        const race = yield* Effect.forEach(
+          ["b1", "b2"],
+          (id) => Effect.result(pm.changeReservation({ ...other, commandId: CommandId.make(id) })),
+          { concurrency: "unbounded" },
+        );
+        expect(race.map((r) => r._tag).sort()).toEqual(["Failure", "Success"]);
+        const both = yield* pm.readReservations(input);
+        expect(both).toHaveLength(2);
+        expect(new Set(both.map((r) => r.target?.parentThreadId)).size).toBe(2);
+        expect(new Set(both.map((r) => r.target?.branch)).size).toBe(2);
+        const release = {
+          ...input,
+          action: "release" as const,
+          expectedVersion: 1,
+          commandId: CommandId.make("cancel"),
+        };
+        const peer = {
+          ...release,
+          environmentId: EnvironmentId.make("peer"),
+          commandId: CommandId.make("peer-release"),
+        };
+        expect((yield* Effect.flip(pm.readReservations(peer))).reason).toBe("unavailable");
+        expect((yield* Effect.flip(pm.changeReservation(peer))).reason).toBe("unavailable");
+        expect(yield* pm.readReservations(input)).toEqual(both);
+        expect(
+          (yield* Effect.flip(pm.changeReservation({ ...release, pmThreadId: otherPmThreadId })))
+            .reason,
+        ).toBe("unavailable");
+        expect((yield* Effect.flip(pm.changeReservation({ ...release, revision: 2 }))).reason).toBe(
+          "conflict",
+        );
+        expect(standardThreadId).not.toBe(first.target!.parentThreadId);
+        yield* sql`INSERT INTO orchestration_v2_projection_threads
+          (thread_id,project_id,title,default_provider,runtime_mode,interaction_mode,created_at,updated_at,payload_json)
+          VALUES (${standardThreadId},${projWeb},'Other','codex','agent','interactive',
+            '2027-01-01T00:00:00Z','2027-01-01T00:00:00Z',json_object('branch',${first.target!.branch}))`;
+        expect((yield* Effect.flip(pm.changeReservation(release))).reason).toBe("invalid");
+        expect(yield* pm.readReservations(input)).toEqual(both);
+        yield* sql`UPDATE orchestration_v2_projection_threads SET payload_json = json_object('branch','other')
+          WHERE thread_id = ${standardThreadId}`;
+        yield* sql`INSERT INTO pm_worklog_links VALUES ('run',1,${pmThreadId},${plan.planId},${input.wpId})`;
+        expect((yield* Effect.flip(pm.changeReservation(release))).reason).toBe("invalid");
+        yield* sql`INSERT INTO orchestration_v2_projection_runs
+        (run_id,thread_id,ordinal,provider,status,requested_at,payload_json)
+        VALUES ('run',${pmThreadId},1,'codex','running','2027-01-01T00:00:00Z','{}')`;
+        expect((yield* Effect.flip(pm.changeReservation(release))).reason).toBe("invalid");
+        yield* sql`UPDATE orchestration_v2_projection_runs SET status='completed' WHERE run_id='run'`;
+        const released = yield* pm.changeReservation(release);
+        expect(released).toEqual({ wpId: input.wpId, version: 2, target: null });
+        expect(yield* pm.changeReservation(input)).toEqual(first);
+        expect(yield* pm.readReservations(input)).toContainEqual(released);
+        yield* Effect.flip(pm.changeReservation({ ...input, commandId: CommandId.make("late") }));
+        const next = yield* pm.changeReservation({
+          ...input,
+          commandId: CommandId.make("again"),
+          expectedVersion: 2,
+        });
+        expect(next.target?.branch).not.toBe(first.target?.branch);
+        expect(yield* pm.changeReservation(release)).toEqual(released);
+        expect(yield* pm.readReservations(input)).toContainEqual(next);
+        yield* sql`INSERT INTO orchestration_v2_thread_launch_workflows
+       (command_id,thread_id,project_id,status,title,created_at,updated_at)
+       VALUES ('launch',${next.target!.parentThreadId},${projWeb},'pending','WP','2027-01-01T00:00:00Z','2027-01-01T00:00:00Z')`;
+        expect(
+          (yield* Effect.flip(
+            pm.changeReservation({
+              ...release,
+              expectedVersion: 3,
+              commandId: CommandId.make("unsafe"),
+            }),
+          )).reason,
+        ).toBe("invalid");
+        yield* pm.setThreadRole({ threadId: pmThreadId, role: "standard" });
+        yield* Effect.flip(pm.readReservations(input));
+        yield* Effect.flip(pm.changeReservation(input));
+      }).pipe(open());
+    }).pipe(Effect.provide(NodeServices.layer)),
+);

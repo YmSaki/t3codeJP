@@ -1,11 +1,16 @@
+import { resolveLinkedThreadOpen } from "@t3tools/client-runtime/linked-thread";
 import { StackActions, useNavigation, type StaticScreenProps } from "@react-navigation/native";
-import { countActivePmWorkers, pmBoardDelegations } from "@t3tools/client-runtime/state/pmBoard";
+import {
+  countActivePmWorkers,
+  pmBoardDelegations,
+  pmQuestionWorkers,
+} from "@t3tools/client-runtime/state/pmBoard";
 import type { ChildThreadApproval } from "@t3tools/client-runtime/state/thread-requests";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
-import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
+import { AuthOrchestrationOperateScope, AuthOrchestrationReadScope } from "@t3tools/contracts/auth";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { PmBoardDelegatedTask, PmWorkerStatus } from "@t3tools/contracts/pm";
 import type { ProviderApprovalDecision } from "@t3tools/contracts/providerPolicy";
@@ -26,11 +31,15 @@ import { ScreenContent } from "../../components/ui/ScreenContent";
 import { SheetHeader } from "../../components/ui/SheetHeader";
 import { useEnvironmentServerConfig } from "../../state/entities";
 import { pmBoardEnvironment, usePmWorkerApprovals } from "../../state/pmBoard";
+import { useRemoteThreadReach } from "../../state/linkedThread";
 import { useEnvironmentQuery } from "../../state/query";
 import { readEnvironmentScope, useEnvironmentScope } from "../../state/session";
 import { threadEnvironment } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
+import { PmThreadLinks } from "./PmReferences";
+import { PmWorkPlans } from "./PmWorkPlans";
 import { PendingApprovalCard } from "./PendingApprovalCard";
+import { useOpenLinkedThreadRead } from "./useOpenLinkedThread";
 
 const STATUS_LABELS = {
   queued: msg("Queued"),
@@ -97,13 +106,32 @@ export function PmBoardSheet({
   const gt = useGT();
   const m = useMessages();
   const navigation = useNavigation();
+  const openLinkedRead = useOpenLinkedThreadRead();
   const insets = useSafeAreaInsets();
   const board = useEnvironmentQuery(
     pmBoardEnvironment.board({ environmentId, input: { pmThreadId } }),
   );
+  const canReadPlans = useEnvironmentScope(environmentId, AuthOrchestrationReadScope);
   const workers = board.data?.workers ?? [];
+  const questionWorkers = pmQuestionWorkers(workers);
+  const canOpen = canReadPlans && board.error === null && board.data?.pmThreadId === pmThreadId;
   const capabilities = useEnvironmentServerConfig(environmentId)?.environment.capabilities;
   const delegations = board.data ? pmBoardDelegations(board.data, capabilities) : null;
+  const reach = useRemoteThreadReach(
+    environmentId,
+    canOpen
+      ? [...workers, ...(delegations?.tasks ?? [])].flatMap((row) =>
+          row.threadId !== null && row.environmentId !== environmentId ? [row.environmentId] : [],
+        )
+      : [],
+  );
+  const routeTo = (id: EnvironmentId) =>
+    resolveLinkedThreadOpen({
+      viaEnvironmentId: environmentId,
+      environmentId: id,
+      own: reach.ownConnection(id),
+      linked: reach.isLinked(id),
+    });
   const approvals = usePmWorkerApprovals(
     workers
       .filter((worker) => worker.status === "waiting_approval")
@@ -169,10 +197,32 @@ export function PmBoardSheet({
     );
   };
 
-  const openThread = (threadEnvironmentId: EnvironmentId, threadId: ThreadId) =>
-    navigation.dispatch(
-      StackActions.replace("Thread", { environmentId: threadEnvironmentId, threadId }),
-    );
+  const openThread = (
+    target: {
+      readonly environmentId: EnvironmentId;
+      readonly threadId: ThreadId;
+      readonly title: string | null;
+    },
+    label?: string | null,
+  ) => {
+    if (!canOpen) return;
+    const child = { environmentId: target.environmentId, threadId: target.threadId };
+    const destination = routeTo(child.environmentId);
+    if (destination === "unavailable") return;
+    if (destination === "linked") {
+      openLinkedRead(
+        child,
+        { viaEnvironmentId: environmentId, label: label ?? child.environmentId },
+        target.title,
+        {
+          source: { environmentId, threadId: pmThreadId },
+          replace: true,
+        },
+      );
+      return;
+    }
+    navigation.dispatch(StackActions.replace("Thread", child));
+  };
 
   return (
     <View collapsable={false} className="flex-1 bg-sheet">
@@ -215,6 +265,16 @@ export function PmBoardSheet({
               {delegations !== null ? (
                 <Stat label={gt`Active delegated tasks`} value={String(delegations.activeCount)} />
               ) : null}
+              {canOpen && board.data.role === "pm" ? (
+                <PmThreadLinks environmentId={environmentId} threadId={pmThreadId} />
+              ) : null}
+              {canOpen && board.data.role === "pm" && capabilities?.pmWorkPlans ? (
+                <PmWorkPlans
+                  key={JSON.stringify([environmentId, pmThreadId])}
+                  environmentId={environmentId}
+                  pmThreadId={pmThreadId}
+                />
+              ) : null}
               {approvals.length > 0 ? (
                 <View className="gap-3">
                   <View className="flex-row items-center justify-between">
@@ -244,17 +304,17 @@ export function PmBoardSheet({
               {board.data.pendingQuestions.length > 0 ? (
                 <ListSection title={gt`Questions`}>
                   {board.data.pendingQuestions.map((question) => {
-                    const worker = workers.find(
-                      (item) => item.threadId === question.workerThreadId,
-                    );
+                    const worker = questionWorkers.get(question.workerThreadId);
                     return (
                       <ListRow
                         key={question.workerThreadId}
                         icon="questionmark.bubble"
                         label={question.title}
                         description={question.questions.join("\n")}
-                        disabled={worker === undefined}
-                        onPress={() => worker && openThread(worker.environmentId, worker.threadId)}
+                        disabled={
+                          !canOpen || !worker || routeTo(worker.environmentId) === "unavailable"
+                        }
+                        onPress={() => worker && openThread(worker)}
                       />
                     );
                   })}
@@ -267,14 +327,22 @@ export function PmBoardSheet({
                   </Text>
                 ) : (
                   workers.map((worker) => (
-                    <ListRow
-                      key={`${worker.environmentId}:${worker.threadId}`}
-                      icon="text.bubble"
-                      label={worker.title}
-                      description={worker.lastMessagePreview ?? undefined}
-                      detail={m(STATUS_LABELS[worker.status])}
-                      onPress={() => openThread(worker.environmentId, worker.threadId)}
-                    />
+                    <View key={JSON.stringify([worker.environmentId, worker.threadId])}>
+                      <ListRow
+                        icon="text.bubble"
+                        label={worker.title}
+                        description={worker.lastMessagePreview ?? undefined}
+                        detail={m(STATUS_LABELS[worker.status])}
+                        disabled={!canOpen || routeTo(worker.environmentId) === "unavailable"}
+                        onPress={() => openThread(worker)}
+                      />
+                      {canOpen ? (
+                        <PmThreadLinks
+                          environmentId={worker.environmentId}
+                          threadId={worker.threadId}
+                        />
+                      ) : null}
+                    </View>
                   ))
                 )}
               </ListSection>
@@ -285,15 +353,29 @@ export function PmBoardSheet({
                   {delegations.tasks.map((task) => {
                     const threadId = task.threadId;
                     return (
-                      <ListRow
-                        key={task.taskId}
-                        icon="arrow.triangle.branch"
-                        label={task.title ?? threadId ?? task.taskId}
-                        description={task.label ?? undefined}
-                        detail={m(TASK_STATUS_LABELS[task.status])}
-                        disabled={threadId === null}
-                        onPress={() => threadId && openThread(task.environmentId, threadId)}
-                      />
+                      <View key={task.taskId}>
+                        <ListRow
+                          icon="arrow.triangle.branch"
+                          label={task.title ?? threadId ?? task.taskId}
+                          description={task.label ?? undefined}
+                          detail={m(TASK_STATUS_LABELS[task.status])}
+                          disabled={
+                            !canOpen ||
+                            threadId === null ||
+                            routeTo(task.environmentId) === "unavailable"
+                          }
+                          onPress={() =>
+                            threadId &&
+                            openThread(
+                              { environmentId: task.environmentId, threadId, title: task.title },
+                              task.label,
+                            )
+                          }
+                        />
+                        {threadId !== null && canOpen ? (
+                          <PmThreadLinks environmentId={task.environmentId} threadId={threadId} />
+                        ) : null}
+                      </View>
                     );
                   })}
                 </ListSection>

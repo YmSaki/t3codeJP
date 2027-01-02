@@ -1,13 +1,14 @@
 ---
+import { SITE_HOSTNAME } from "../lib/seo";
 import Layout from "../layouts/Layout.astro";
 ---
 
-<Layout title="Page not found | T3 Code" description="This page does not exist on t3.codes." noindex>
+<Layout title="Page not found | T3 Code" description={`This page does not exist on ${SITE_HOSTNAME}.`} noindex>
   <section class="not-found container">
     <p class="eyebrow">404</p>
     <h1 class="display">This page does not exist.</h1>
     <p class="not-found-lede">
-      t3.codes is the only official T3 Code website. Download builds from this site, GitHub releases,
+      {SITE_HOSTNAME} is the only official T3 Code website. Download builds from this site, GitHub releases,
       or the app stores.
     </p>
     <div class="not-found-actions">

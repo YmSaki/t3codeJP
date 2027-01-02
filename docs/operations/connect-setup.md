@@ -98,17 +98,38 @@ Clerk publishable key from the repository variable. Enable deployments by settin
 deploy `prod`. Dispatch **Deploy T3 Connect relay** on `main` after changing
 provider variables or credentials.
 
-The relay uses the fork's Axiom project for monitoring. Leave the APNs switch,
+The [relay stack](../../infra/relay/alchemy.run.ts) provisions Axiom resources
+even when client tracing and alert notifications are off. Leave the APNs switch,
 FCM credentials, and T3 Chat link credential unset for an initial deployment without push
 notifications or T3 Chat linking. To enable APNs later, configure the fork's Apple credentials
 and set `T3CODEJP_RELAY_APNS_ENABLED=true`.
 
-To move an existing environment, keep a direct pairing route to the host. While it still
-uses the old deployment, sign out of Connect on the host or run `t3 connect logout`
-for a CLI-managed host. Install the fork build and follow the
-[data migration instructions](./release.md#installation-identity-and-existing-data).
-Sign into the fork's Connect account on the host, enable Connect again, and sign into that
-account on each client. Approve devices again if the host requires approval.
+### Move or recover a Connect host
+
+1. Keep direct access to the host over SSH or a private network. Open a saved
+   thread over that route before changing the relay. Verify the fork's sign-in,
+   [registration restrictions](#restricting-sign-ups) and device approval on a
+   test host first. Include the [CLI over SSH](../user/remote-access.md#connecting-an-environment)
+   and each client you plan to support.
+2. While the host still uses the old deployment, disable sharing there and
+   verify that the environment is deregistered. On a CLI host, run
+   `t3 connect unlink` before `t3 connect logout`. If unlink reports that it
+   could not revoke the relay record, retry when reachable or deregister it
+   from the old account. Logging out clears local credentials even if remote
+   revocation fails. Stop the migration until you can verify revocation.
+3. Follow the [data migration instructions](./release.md#installation-identity-and-existing-data).
+   Sign in to the fork on the host, enable Connect and sign in on each client.
+   Approve devices again as required. Check `t3 connect status` on a CLI host,
+   then open the same thread through the relay from another device.
+
+If a host cannot reconnect, use the direct route. Check the issuer, OAuth
+client and relay against the intended deployment. Restore the matching
+[configuration](#hosted-web-and-server-runtime-overrides) or sign in and link
+again under the new authority. If a rollout must stop, disable automatic
+deployment with `T3CODEJP_RELAY_DEPLOY=false`. That switch prevents future
+workflow deployments. The running Worker and registered hosts remain active.
+For a host version rollback, [restore the corresponding backup](../user/updating.md#restore-a-previous-version-and-its-data)
+and check registration again.
 
 ## CLI OAuth application
 

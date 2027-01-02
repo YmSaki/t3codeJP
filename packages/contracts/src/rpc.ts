@@ -589,12 +589,23 @@ import {
   MetaProjectUpdateResult,
 } from "./metaProject.ts";
 import {
+  PmReadReservations,
+  PmChangeReservation,
+  PmWorkReservation,
+  PmGetWorkPlanInput,
+  PmWorkPlanSummary,
+  PmSaveWorkPlanInput,
+  PmWorkPlan,
+  PmWorkPlanError,
   PmBoardDelegatedTask,
   PmBoardWorkerSummary,
   PmDispatchBatchInput,
   PmDispatchBatchResult,
   PmDispatchError,
   PmThreadNotFoundError,
+  PmReadWorklog,
+  PmLinkWorklog,
+  PmWorklogSnapshot,
   PmWorkerPolicy,
   PmWorkerStatus,
   ThreadRole,
@@ -976,6 +987,11 @@ export const WS_METHODS = {
 
   kanbanListBoard: "kanban.listBoard",
   kanbanMoveCard: "kanban.moveCard",
+  pmReadReservations: "pm.readReservations",
+  pmChangeReservation: "pm.changeReservation",
+  pmListWorkPlans: "pm.listWorkPlans",
+  pmGetWorkPlan: "pm.getWorkPlan",
+  pmSaveWorkPlan: "pm.saveWorkPlan",
   pmGetBoard: "pm.getBoard",
   pmSetRole: "pm.setRole",
   pmSetKillSwitch: "pm.setKillSwitch",
@@ -1007,6 +1023,8 @@ export const WS_METHODS = {
   agentSessionsScanAll: "agentSessions.scanAll",
   agentSessionsImportSelected: "agentSessions.importSelected",
 
+  pmReadWorklog: "pm.readWorklog",
+  pmLinkWorklog: "pm.linkWorklog",
   worklogQuery: "worklog.query",
   worklogGetStats: "worklog.getStats",
   worklogBackfill: "worklog.backfill",
@@ -3320,6 +3338,32 @@ const WsKanbanMoveCardRpc = Rpc.make(WS_METHODS.kanbanMoveCard, {
   error: Schema.Union([GithiveKanbanError, EnvironmentAuthorizationError]),
 });
 
+const workPlanError = Schema.Union([PmWorkPlanError, EnvironmentAuthorizationError]);
+const WsPmReadReservationsRpc = Rpc.make(WS_METHODS.pmReadReservations, {
+  payload: PmReadReservations,
+  success: Schema.Array(PmWorkReservation),
+  error: workPlanError,
+});
+const WsPmChangeReservationRpc = Rpc.make(WS_METHODS.pmChangeReservation, {
+  payload: PmChangeReservation,
+  success: PmWorkReservation,
+  error: workPlanError,
+});
+const WsPmListWorkPlansRpc = Rpc.make(WS_METHODS.pmListWorkPlans, {
+  payload: Schema.Struct({ pmThreadId: ThreadId }),
+  success: Schema.Array(PmWorkPlanSummary),
+  error: workPlanError,
+});
+const WsPmGetWorkPlanRpc = Rpc.make(WS_METHODS.pmGetWorkPlan, {
+  payload: PmGetWorkPlanInput,
+  success: PmWorkPlan,
+  error: workPlanError,
+});
+const WsPmSaveWorkPlanRpc = Rpc.make(WS_METHODS.pmSaveWorkPlan, {
+  payload: PmSaveWorkPlanInput,
+  success: PmWorkPlan,
+  error: workPlanError,
+});
 const WsPmGetBoardRpc = Rpc.make(WS_METHODS.pmGetBoard, {
   payload: Schema.Struct({ pmThreadId: ThreadId }),
   success: Schema.Struct({
@@ -3619,6 +3663,17 @@ const StoredIcalFeedRpcSchema = Schema.Struct({
 const CreatedIcalFeedRpcSchema = Schema.Struct({
   feed: StoredIcalFeedRpcSchema,
   rawToken: Schema.String,
+});
+
+const WsPmReadWorklogRpc = Rpc.make(WS_METHODS.pmReadWorklog, {
+  payload: PmReadWorklog,
+  success: PmWorklogSnapshot,
+  error: workPlanError,
+});
+const WsPmLinkWorklogRpc = Rpc.make(WS_METHODS.pmLinkWorklog, {
+  payload: PmLinkWorklog,
+  success: Schema.Void,
+  error: workPlanError,
 });
 
 const WsWorklogQueryRpc = Rpc.make(WS_METHODS.worklogQuery, {
@@ -4014,6 +4069,11 @@ export const WsRpcGroup = RpcGroup.make(
   WsMetaProjectsGetRollupRpc,
   WsKanbanListBoardRpc,
   WsKanbanMoveCardRpc,
+  WsPmReadReservationsRpc,
+  WsPmChangeReservationRpc,
+  WsPmListWorkPlansRpc,
+  WsPmGetWorkPlanRpc,
+  WsPmSaveWorkPlanRpc,
   WsPmGetBoardRpc,
   WsPmSetRoleRpc,
   WsPmSetKillSwitchRpc,
@@ -4040,6 +4100,8 @@ export const WsRpcGroup = RpcGroup.make(
   WsRepoMonitorListPresetsRpc,
   WsAgentSessionsScanAllRpc,
   WsAgentSessionsImportSelectedRpc,
+  WsPmReadWorklogRpc,
+  WsPmLinkWorklogRpc,
   WsWorklogQueryRpc,
   WsWorklogGetStatsRpc,
   WsWorklogBackfillRpc,

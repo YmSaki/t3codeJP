@@ -6,15 +6,18 @@ desktop, web, or mobile app. Set up the machine where the agents will work first
 T3CodeJP is an unofficial fork of [T3 Code](https://github.com/pingdotgg/t3code),
 maintained independently.
 
-| Client or server  | Platforms                                       | Where to get it                                                                |
-| ----------------- | ----------------------------------------------- | ------------------------------------------------------------------------------ |
-| Desktop           | macOS, Windows, and Linux on x64 and ARM64      | [Desktop installers](#desktop-app)                                             |
-| Standalone server | macOS ARM64, Windows and Linux on x64 and ARM64 | [Command-line installers](#command-line)                                       |
-| Bundled web       | Browser                                         | Open the URL printed by your server or use a pairing link from the host        |
-| Hosted web        | Browser                                         | [Fork deployment in preparation](https://github.com/YmSaki/t3codeJP/issues/49) |
-| Mobile            | iOS and Android                                 | [Fork distribution in preparation](#mobile-app)                                |
+Choose a [fork release](https://github.com/YmSaki/t3codeJP/releases) with the
+files for your platform. Some releases contain only the standalone server and
+its bundled web client. [Back up each host](./updating.md#before-you-update)
+before changing versions.
 
-See [Updating T3CodeJP](./updating.md) for compatibility and recovery.
+| Client or server  | Platforms                                       | Where to start                                                                 | Updates and recovery                                                                                                             |
+| ----------------- | ----------------------------------------------- | ------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------- |
+| Desktop           | macOS, Windows and Linux on x64 and ARM64       | [Installer from the release](#desktop-app)                                     | [In-app update](./updating.md#update-everything-at-once) · [Restore](./updating.md#restore-a-previous-version-and-its-data)      |
+| Standalone server | macOS ARM64, Windows and Linux on x64 and ARM64 | [Install script from the release](#command-line)                               | [Update on the host](./updating.md#update-a-connected-server) · [Restore](./updating.md#restore-a-previous-version-and-its-data) |
+| Bundled web       | Desktop or phone browser                        | [Open the host's pairing URL](./remote-access.md#open-t3-code-in-a-browser)    | [Update with the host](./updating.md#web-clients)                                                                                |
+| Hosted web        | Browser                                         | [Fork deployment in preparation](https://github.com/YmSaki/t3codeJP/issues/49) | [Connect, switch channels or use bundled web](./updating.md#web-clients)                                                         |
+| Mobile            | iOS and Android                                 | [Fork distribution in preparation](#mobile-app)                                | [Mobile updates and browser access](./updating.md#mobile-updates)                                                                |
 
 ## Requirements
 
@@ -117,19 +120,22 @@ T3CodeJP uses separate application files, a separate desktop profile, and
 `~/.t3codejp/userdata` for its data. Upstream T3 Code uses `~/.t3/userdata`.
 You can keep both installed.
 
-To move existing threads, settings, and attachments, stop both desktop apps and
-any background servers first. Back up both data directories, then copy upstream's
-entire `userdata` directory into an empty `~/.t3codejp` directory. Leave the
-upstream copy in place. Do not copy executables or running-server state from
-outside `userdata`, or overwrite an existing T3CodeJP data directory.
+For desktop and standalone servers, move data on the machine running the
+agents. For a remote host, keep a way to reach it directly, such as SSH.
 
-Import from upstream v0.1.12 is supported. Other divergent database histories
-are rejected rather than guessing which schema changes to apply. Keep the
-original backup for upstream; do not copy the migrated database back into it.
-
-If either installation uses `T3CODE_HOME`, use that installation's configured
-directory instead. A separate empty directory selected with `T3CODE_HOME` also
-lets you try the copied data before using it as your default.
+1. Check the [supported import history](./updating.md#database-compatibility).
+   Stop both apps and their servers, including any background service.
+   [Back up both homes](./updating.md#before-you-update).
+2. Copy the entire upstream `userdata` folder into an empty T3CodeJP home.
+   With the defaults, the copy is `~/.t3codejp/userdata`. If you set a custom
+   home, use the directory for each installation. To try the import alongside
+   existing fork data, set `T3CODE_HOME` to a separate empty home for the fork
+   process only. Leave the original untouched. Keep the fork's own executables
+   and desktop profile.
+3. Start the fork on the copy. Check a saved message, its attachment, settings
+   and provider access before pairing other devices or installing a service.
+   If the import fails, stop the fork, keep the copy for diagnosis and restart
+   the original installation with its original home.
 
 On Linux, removing the `t3codejp` Debian package or deleting its AppImage keeps
 your data. Back it up before deleting the data directory yourself.
@@ -190,9 +196,9 @@ folder paths, so in the web app use **Add workspace** instead.
 ## Mobile app
 
 [Fork mobile distribution](https://github.com/YmSaki/t3codeJP/issues/50) is in
-preparation. The existing App Store and Google Play listings distribute upstream
-T3 Code. To reach a fork server from a phone, use the bundled web client in your
-browser and follow the [pairing URL instructions](./remote-access.md).
+preparation. Its separate app ID is intended to allow side-by-side installation.
+The existing App Store and Google Play listings distribute upstream T3 Code.
+For now, [open the bundled web client on your phone](./remote-access.md#use-a-phone-away-from-home-with-tailscale).
 
 ## Providers
 
@@ -203,7 +209,7 @@ computer.
 
 | Provider    | Install and authenticate                                                                                                                                  |
 | ----------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Codex       | [Connect with ChatGPT](./providers-codex.md#connect-with-chatgpt), or install [Codex CLI](https://developers.openai.com/codex/cli) and run `codex login`. |
+| Codex       | [Connect ChatGPT](./providers-codex.md#connect-a-chatgpt-account), or install [Codex CLI](https://developers.openai.com/codex/cli) and run `codex login`. |
 | Claude      | Install [Claude Code](https://claude.com/product/claude-code), then run `claude auth login`.                                                              |
 | Kiro        | Install [Kiro CLI](https://kiro.dev/docs/cli/), then run `kiro-cli login`.                                                                                |
 | OpenCode    | Install [OpenCode](https://opencode.ai), then run `opencode auth login`.                                                                                  |

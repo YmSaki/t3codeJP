@@ -124,6 +124,19 @@ describe("formatPmWorkerElapsed", () => {
 });
 
 describe("buildPmPendingInbox", () => {
+  it("does not send a question to a worker picked by an ambiguous thread id", () => {
+    const local = worker("child", "waiting_input");
+    const remote = { ...local, environmentId: EnvironmentId.make("env-2") };
+    const question = {
+      workerThreadId: local.threadId,
+      title: local.title,
+      status: "waiting_input",
+      questions: ["Which branch?"],
+    } as const;
+    expect(buildPmPendingInbox([local, remote], [question])[0]?.worker).toBeNull();
+    expect(buildPmPendingInbox([remote], [question])[0]?.worker).toEqual(remote);
+  });
+
   it("prioritizes waiting_approval over waiting_input and merges workers missing question text", () => {
     const wInput = worker("w-input", "waiting_input");
     const wApproval = worker("w-approval", "waiting_approval");
