@@ -186,7 +186,10 @@ export function pmThreadLinks(
     const parsed = forge
       ? forge.parseChangeRequestUrl(url)
       : sourceControlClients.parseChangeRequestUrl(pr.url)?.link;
-    if (parsed && threadPullRequestKeysEqual(pr, parsed)) urls.add(pr.url);
+    // Forgejo key normalization can take the authority from the URL on both sides.
+    if (parsed && parsed.host === pr.host.toLowerCase() && threadPullRequestKeysEqual(pr, parsed)) {
+      urls.add(pr.url);
+    }
   }
   return Array.from(urls);
 }

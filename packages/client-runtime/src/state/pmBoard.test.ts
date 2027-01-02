@@ -122,6 +122,7 @@ it("only opens matching links already on the selected thread", () => {
     number: 42,
     url: "https://cursor.com/codebase/acme/widgets/pull/42",
   };
+  const forgejo = { ...pr, host: "codeberg.org", url: "https://codeberg.org/one/app/pulls/7" };
   expect(pmThreadLinks(null)).toEqual([]);
   expect(
     pmThreadLinks({
@@ -134,6 +135,8 @@ it("only opens matching links already on the selected thread", () => {
       pullRequests: [
         pr,
         origin,
+        forgejo,
+        { ...forgejo, url: "https://another.invalid/one/app/pulls/7" },
         {
           ...origin,
           host: "github.com",
@@ -147,7 +150,7 @@ it("only opens matching links already on the selected thread", () => {
         { ...pr, source: "stack-dismissed", number: 9, url: "https://github.com/one/app/pull/9" },
       ],
     }),
-  ).toEqual([issue.url, pr.url, origin.url]);
+  ).toEqual([issue.url, pr.url, origin.url, forgejo.url]);
 });
 
 const basePolicy: PmWorkerPolicy = {
