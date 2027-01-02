@@ -354,7 +354,10 @@ const decodeSecretStorePasted = Schema.decodeUnknownSync(SecretStorePastedInput)
  * ThreadMessageIntake.dispatchCommand decides that case.
  */
 const sendsProviderSignOutPrompt = (method: string, payload: unknown): boolean => {
-  if (method === ORCHESTRATION_V2_WS_METHODS.launchThread) {
+  if (
+    method === ORCHESTRATION_V2_WS_METHODS.launchThread ||
+    method === ORCHESTRATION_V2_WS_METHODS.launchProfileThread
+  ) {
     const message = (payload as OrchestrationV2ThreadLaunchInput).initialMessage;
     return message !== undefined && isProviderSignOutPrompt(message);
   }

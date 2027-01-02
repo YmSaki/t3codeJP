@@ -1,3 +1,4 @@
+import { AgentProfileError } from "./agentProfile.ts";
 import {
   GithiveKanbanError,
   KanbanBoard,
@@ -2784,6 +2785,24 @@ const WsOrchestrationV2GetTurnItemRpc = Rpc.make(ORCHESTRATION_V2_WS_METHODS.get
   error: Schema.Union([OrchestrationV2GetThreadProjectionError, EnvironmentAuthorizationError]),
 });
 
+const WsListAgentProfilesRpc = Rpc.make(ORCHESTRATION_V2_WS_METHODS.listAgentProfiles, {
+  payload: OrchestrationV2RpcSchemas.listAgentProfiles.input,
+  success: OrchestrationV2RpcSchemas.listAgentProfiles.output,
+  error: Schema.Union([AgentProfileError, EnvironmentAuthorizationError]),
+});
+
+const WsPreviewAgentProfileRpc = Rpc.make(ORCHESTRATION_V2_WS_METHODS.previewAgentProfile, {
+  payload: OrchestrationV2RpcSchemas.previewAgentProfile.input,
+  success: OrchestrationV2RpcSchemas.previewAgentProfile.output,
+  error: Schema.Union([AgentProfileError, EnvironmentAuthorizationError]),
+});
+
+const WsLaunchProfileThreadRpc = Rpc.make(ORCHESTRATION_V2_WS_METHODS.launchProfileThread, {
+  payload: OrchestrationV2RpcSchemas.launchProfileThread.input,
+  success: OrchestrationV2RpcSchemas.launchProfileThread.output,
+  error: Schema.Union([OrchestrationV2ThreadLaunchError, EnvironmentAuthorizationError]),
+});
+
 const WsOrchestrationV2LaunchThreadRpc = Rpc.make(ORCHESTRATION_V2_WS_METHODS.launchThread, {
   payload: OrchestrationV2RpcSchemas.launchThread.input,
   success: OrchestrationV2RpcSchemas.launchThread.output,
@@ -4051,6 +4070,9 @@ export const WsRpcGroup = RpcGroup.make(
   WsOrchestrationV2GetRecentDelegatedThreadsRpc,
   WsOrchestrationV2GetRecentDelegatedParentsRpc,
   WsOrchestrationV2GetThreadProjectionRpc,
+  WsListAgentProfilesRpc,
+  WsPreviewAgentProfileRpc,
+  WsLaunchProfileThreadRpc,
   WsOrchestrationV2LaunchThreadRpc,
   WsOrchestrationV2SubscribeShellRpc,
   WsOrchestrationV2SubscribeThreadRpc,

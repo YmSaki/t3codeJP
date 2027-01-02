@@ -69,7 +69,7 @@ import {
   OrchestrationGetTurnDiffResult,
 } from "./checkpointDiff.ts";
 import { ModelSelection } from "./modelSelection.ts";
-import { AgentProfileSnapshot } from "./agentProfile.ts";
+import { AgentProfilePreview, ScopedAgentProfile, AgentProfileSnapshot } from "./agentProfile.ts";
 import { ThreadIssueKey, ThreadIssueLink, ThreadIssueLinkSource } from "./issue.ts";
 import {
   ThreadLinkedPullRequest,
@@ -4991,6 +4991,9 @@ export const ORCHESTRATION_V2_WS_METHODS = {
   stopWorkflow: "orchestration.stopWorkflow",
   forceStopThread: "orchestration.forceStopThread",
   getTurnItem: "orchestration.getTurnItem",
+  listAgentProfiles: "orchestration.listAgentProfiles",
+  previewAgentProfile: "orchestration.previewAgentProfile",
+  launchProfileThread: "orchestration.launchProfileThread",
   launchThread: "orchestration.launchThread",
   subscribeShell: "orchestration.subscribeShell",
   subscribeThread: "orchestration.subscribeThread",
@@ -5958,6 +5961,25 @@ export const OrchestrationV2RpcSchemas = {
   getTurnItem: {
     input: OrchestrationV2GetTurnItemInput,
     output: OrchestrationV2GetTurnItemResult,
+  },
+  listAgentProfiles: {
+    input: Schema.Struct({ projectId: ProjectId }),
+    output: Schema.Array(ScopedAgentProfile),
+  },
+  previewAgentProfile: {
+    input: Schema.Struct({
+      projectId: ProjectId,
+      reference: ScopedAgentProfile,
+      modelSelection: ModelSelection,
+    }),
+    output: AgentProfilePreview,
+  },
+  launchProfileThread: {
+    input: Schema.Struct({
+      ...OrchestrationV2ThreadLaunchInput.fields,
+      confirmedProfile: AgentProfilePreview,
+    }),
+    output: OrchestrationV2ThreadLaunchResult,
   },
   launchThread: {
     input: OrchestrationV2ThreadLaunchInput,

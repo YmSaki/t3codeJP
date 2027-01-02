@@ -1,3 +1,4 @@
+import { resolveAgentProfile } from "../../../agentProfile/AgentProfileLaunch.ts";
 import {
   GitRefName,
   MessageId,
@@ -5,7 +6,6 @@ import {
   ProjectId,
   trimAsciiWhitespace,
 } from "@t3tools/contracts/baseSchemas";
-import { resolveProjectProviderInstanceEnabled } from "@t3tools/contracts/settings";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import {
   linkOriginIsFenced,
@@ -20,13 +20,9 @@ import type * as Tool from "effect/ai/Tool";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
-import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
-import type { AgentProfileReference } from "@t3tools/contracts/agentProfile";
-import { agentProfileModelSelection } from "../../../agentProfile/agentProfile.core.ts";
 import * as AgentProfileService from "../../../agentProfile/AgentProfileService.ts";
 import { OrchestratorRuntimeModeAboveCeilingError } from "../../../orchestration-v2/Orchestrator.ts";
-import * as ProviderAdapterRegistry from "../../../orchestration-v2/ProviderAdapterRegistry.ts";
 import { outputRequestProblem } from "../../../orchestration-v2/runOutput.ts";
 import * as ThreadImportService from "../../../orchestration-v2/ThreadImportService.ts";
 import * as ThreadLaunch from "../../../orchestration-v2/ThreadLaunchService.ts";
@@ -43,7 +39,6 @@ import * as GitVcsDriver from "../../../vcs/GitVcsDriver.ts";
 import * as WorkspacePaths from "../../../workspace/WorkspacePaths.ts";
 import * as ServerSettings from "../../../serverSettings.ts";
 import * as ProviderRegistry from "../../../provider/ProviderRegistry.ts";
-import { withWorkspaceModels } from "../../../provider/providerModels.core.ts";
 import * as DateTime from "effect/DateTime";
 import { replaceHiddenModel } from "@t3tools/shared/listedModels";
 import { resolveNewThreadModelSelection } from "@t3tools/shared/usageLimits";
@@ -97,74 +92,6 @@ const agentProfileProject = Effect.fn("ProjectHandlers.agentProfileProject")(fun
       message: "The project was not found.",
     });
   return project.value;
-});
-
-/**
- * Resolves a profile from this environment's files and holds its provider to delegate_task's
- * bar: installed, healthy, signed in, with a V2 adapter, and on for the project.
- */
-const resolveAgentProfile = Effect.fn("ProjectHandlers.resolveAgentProfile")(function* (
-  reference: AgentProfileReference,
-  project: Pick<ProjectRecord, "id" | "workspaceRoot"> | null,
-) {
-  const definition = yield* AgentProfileService.AgentProfileService.pipe(
-    Effect.flatMap((profiles) =>
-      profiles.resolve({ projectRoot: project?.workspaceRoot ?? null, reference }),
-    ),
-    Effect.catchTags({
-      AgentProfileReferenceError: (error) =>
-        Effect.fail(
-          new OrchestratorMcpFailure({ code: "invalid_request", message: error.message }),
-        ),
-      AgentProfileReadError: (error) =>
-        Effect.fail(
-          new OrchestratorMcpFailure({ code: "orchestration_error", message: error.message }),
-        ),
-    }),
-  );
-  const registry = yield* ProviderRegistry.ProviderRegistry;
-  const settings = yield* ServerSettings.ServerSettingsService.pipe(
-    Effect.flatMap((service) => service.getSettings),
-    Effect.mapError(unavailable),
-  );
-  const capable = new Set(
-    yield* ProviderAdapterRegistry.ProviderAdapterRegistryV2.pipe(
-      Effect.flatMap((adapters) => adapters.list()),
-    ),
-  );
-  const select = (providers: ReadonlyArray<ServerProvider>) => {
-    const scoped = withWorkspaceModels(providers, project?.workspaceRoot);
-    const selection = agentProfileModelSelection(definition.target, scoped, (provider) =>
-      OrchestrationMcp.providerConstraints(
-        resolveProjectProviderInstanceEnabled(settings, project?.id ?? null, provider.instanceId)
-          ? provider
-          : { ...provider, enabled: false },
-        capable.has(provider.instanceId),
-      ),
-    );
-    return { scoped, selection };
-  };
-  let { scoped, selection } = select(yield* registry.getProviders);
-  const named = definition.target.providerInstanceId;
-  // As delegation does: background agents miss foreground-only health probes, so re-probe once.
-  if (Result.isFailure(selection) && named !== undefined)
-    ({ scoped, selection } = select(yield* registry.refreshInstance(named)));
-  if (Result.isFailure(selection))
-    return yield* new OrchestratorMcpFailure({
-      code: "invalid_request",
-      message: `Profile ${definition.name} (${definition.scope}): ${selection.failure}`,
-    });
-  const modelSelection = selection.success;
-  const provider =
-    modelSelection &&
-    scoped.find((candidate) => candidate.instanceId === modelSelection.instanceId);
-  if (modelSelection !== undefined && provider)
-    yield* OrchestrationMcp.validateModelOptions(
-      provider,
-      modelSelection.model,
-      modelSelection.options,
-    );
-  return { definition, modelSelection };
 });
 
 function projectFailure(error: Project.ProjectServiceError) {

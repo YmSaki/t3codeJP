@@ -1,3 +1,9 @@
+import {
+  confirmAgentProfile,
+  previewAgentProfile,
+  listAgentProfiles,
+} from "../../../agentProfile/AgentProfileLaunch.ts";
+import * as ServerEnvironment from "../../../environment/ServerEnvironment.ts";
 import * as AgentProfileService from "../../../agentProfile/AgentProfileService.ts";
 import * as ServerConfig from "../../../config.ts";
 // oxlint-disable effecttsgo/node-builtin-import -- a directory junction needs no privilege on Windows.
@@ -1527,6 +1533,74 @@ const profileHarness = Effect.fn("test.profileHarness")(function* () {
   ) => harness.call(name, params).pipe(Effect.map((result) => result.at(-1)?.result));
   return { ...harness, launched, write, call };
 });
+
+it.effect(
+  "checks profile consent against this environment, project, file and available model",
+  () =>
+    Effect.gen(function* () {
+      const { projectId, built, write, launched } = yield* profileHarness();
+      const reference = { scope: "project" as const, name: "reviewer" };
+      const modelSelection = { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" };
+      const selection = { projectId, modelSelection, reference };
+      const source = "---\nversion: 1\n---\nReview only.\n";
+      yield* write("user", "reviewer", source);
+      yield* write("project", "reviewer", source);
+      yield* Effect.gen(function* () {
+        expect(yield* listAgentProfiles(projectId)).toEqual([
+          { scope: "user", name: "reviewer" },
+          reference,
+        ]);
+        const confirmedProfile = yield* previewAgentProfile(selection);
+        const request = { projectId, modelSelection, confirmedProfile };
+        expect(yield* confirmAgentProfile(request)).toMatchObject({
+          ...reference,
+          instructions: "Review only.",
+          driverKind: "codex",
+          modelSelection,
+        });
+        for (const changed of [
+          { ...request, reuseExistingThread: true },
+          { ...request, projectId: ProjectId.make("other") },
+          { ...request, modelSelection: { ...modelSelection, model: "other" } },
+          {
+            ...request,
+            confirmedProfile: { ...confirmedProfile, environmentId: EnvironmentId.make("other") },
+          },
+          {
+            ...request,
+            confirmedProfile: {
+              ...confirmedProfile,
+              profile: { ...confirmedProfile.profile, instructions: "Replaced" },
+            },
+          },
+          {
+            ...request,
+            confirmedProfile: {
+              ...confirmedProfile,
+              profile: { ...confirmedProfile.profile, scope: "user" as const },
+            },
+          },
+        ])
+          expect((yield* Effect.flip(confirmAgentProfile(changed)))._tag).toBe("AgentProfileError");
+        yield* write("project", "reviewer", source + "\n");
+        expect((yield* Effect.flip(confirmAgentProfile(request)))._tag).toBe("AgentProfileError");
+        yield* write(
+          "project",
+          "reviewer",
+          "---\nversion: 1\nproviderInstanceId: codex-hidden\nmodel: gpt-5.4\n---\nReview.",
+        );
+        expect((yield* Effect.flip(previewAgentProfile(selection)))._tag).toBe("AgentProfileError");
+        expect(launched).toHaveLength(0);
+      }).pipe(
+        Effect.provide(
+          Layer.mock(ServerEnvironment.ServerEnvironment)({
+            getEnvironmentId: Effect.succeed(EnvironmentId.make("local")),
+          }),
+        ),
+        Effect.provideContext(built),
+      );
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
 
 it.effect("agents list profiles with their problems and validate one before using it", () =>
   Effect.gen(function* () {

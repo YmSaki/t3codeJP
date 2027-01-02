@@ -264,6 +264,14 @@ it.live("bounds concurrent first launches to one thread per command and replays 
           url: "https://github.com/acme/app/pull/42",
         };
         const request = {
+          agentProfile: {
+            name: "reviewer",
+            scope: "project" as const,
+            version: 1 as const,
+            driverKind: codexAdapter.driver,
+            modelSelection,
+            instructions: "Review only.",
+          },
           reviewPullRequest,
           ...launchInput({
             command: "command:launch:concurrent",
@@ -291,6 +299,16 @@ it.live("bounds concurrent first launches to one thread per command and replays 
 
         const replayed = yield* launches.launch(request);
         assert.equal(replayed.threadId, threadId);
+        yield* Effect.flip(
+          launches.launch({
+            ...request,
+            agentProfile: { ...request.agentProfile, instructions: "Modified." },
+          }),
+        );
+        yield* Effect.flip(launches.launch({ ...request, reuseExistingThread: true, threadId }));
+        yield* Effect.flip(
+          launches.launch({ ...request, modelSelection: { ...modelSelection, model: "other" } }),
+        );
 
         const listed = yield* threads.listProjectThreads({
           projectId,
@@ -298,6 +316,7 @@ it.live("bounds concurrent first launches to one thread per command and replays 
         });
         assert.equal(listed.length, 1);
         const projection = yield* threads.getThreadProjection(threadId);
+        assert.deepEqual(projection.thread.agentProfile, request.agentProfile);
         assert.deepEqual(projection.thread.pullRequests, [
           {
             ...reviewPullRequest,

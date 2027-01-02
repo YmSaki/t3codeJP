@@ -1,3 +1,4 @@
+import { modelSelectionsEqual } from "@t3tools/shared/model";
 import type { AgentProfileSnapshot } from "@t3tools/contracts/agentProfile";
 import type { ResolvedTarget } from "../pullRequest/pullRequestTarget.ts";
 import * as WorktreeSetupTracker from "../project/WorktreeSetupTracker.ts";
@@ -1832,6 +1833,16 @@ const make = Effect.gen(function* () {
           }),
         ),
       );
+      if (
+        input.agentProfile &&
+        (input.reuseExistingThread ||
+          !modelSelectionsEqual(input.agentProfile.modelSelection, input.modelSelection))
+      ) {
+        return yield* mapError(
+          input,
+          "create-thread",
+        )("An agent profile requires a new thread with the confirmed model.");
+      }
       if (input.reuseExistingThread === true && options?.beforeInitialMessage !== undefined) {
         return yield* mapError(
           input,
@@ -2018,6 +2029,27 @@ const make = Effect.gen(function* () {
         .pipe(Effect.mapError(verificationError));
       if (committedThread?.projectId !== input.projectId) {
         return yield* verificationError("Project identity changed.");
+      }
+      if (claimed.replayed) {
+        const { thread } = yield* threads
+          .getThreadRecords(threadId, [])
+          .pipe(Effect.mapError(verificationError));
+        const saved = thread.agentProfile;
+        const requested = input.agentProfile;
+        if (
+          (saved === undefined) !== (requested === undefined) ||
+          (saved &&
+            requested &&
+            (saved.name !== requested.name ||
+              saved.scope !== requested.scope ||
+              saved.driverKind !== requested.driverKind ||
+              saved.instructions !== requested.instructions ||
+              saved.description !== requested.description ||
+              !modelSelectionsEqual(saved.modelSelection, requested.modelSelection)))
+        )
+          return yield* verificationError(
+            "The launch was already accepted with a different agent profile.",
+          );
       }
       let runId: RunId | null = null;
       let messageSequence: number | undefined;
