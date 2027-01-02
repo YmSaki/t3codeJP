@@ -241,6 +241,46 @@ const preparationSettled = (threadId: ThreadId) =>
     return yield* threads.getThreadProjection(threadId);
   });
 
+it.live(
+  "replays the first message in a confirmed agent profile thread without a second profile",
+  () =>
+    withGitRepo("launch-profile-replay-", ({ repo }) => {
+      const fixture = makeLaunchFixture({ workspaceRoot: repo });
+      return Effect.gen(function* () {
+        const launches = yield* ThreadLaunch.ThreadLaunchService;
+        const threads = yield* ThreadManagement.ThreadManagementService;
+        const { threadId } = yield* launches.launch({
+          ...launchInput({ command: "profile-create" }),
+          agentProfile: {
+            scope: "user",
+            version: 1,
+            driverKind: codexAdapter.driver,
+            name: "review",
+            instructions: "Review.",
+            modelSelection,
+            launchFingerprint: "accepted",
+          },
+        });
+        const request = {
+          ...launchInput({ command: "profile-first", message: "Check this" }),
+          threadId,
+          reuseExistingThread: true,
+        };
+        yield* Effect.flip(
+          launches.launch({ ...request, commandId: CommandId.make("profile-create") }),
+        );
+        assert.equal((yield* threads.getThreadProjection(threadId)).messages.length, 0);
+        yield* launches.launch(request);
+        const retried = yield* launches.launch(request);
+        assert.equal(retried.threadId, threadId);
+        const remaining = yield* threads.getThreadProjection(threadId);
+        assert.equal(remaining.thread.agentProfile?.launchFingerprint, "accepted");
+        assert.equal(remaining.messages.length, 1);
+        assert.equal(remaining.runs.length, 1);
+      }).pipe(Effect.provide(fixture.layer));
+    }),
+);
+
 it.live("bounds concurrent first launches to one thread per command and replays idempotently", () =>
   withGitRepo("launch-concurrent-", ({ repo }) =>
     Effect.gen(function* () {
@@ -424,46 +464,6 @@ it.live(
         });
       }),
     ),
-);
-
-it.live(
-  "replays the first message in a confirmed agent profile thread without a second profile",
-  () =>
-    withGitRepo("launch-profile-replay-", ({ repo }) => {
-      const fixture = makeLaunchFixture({ workspaceRoot: repo });
-      return Effect.gen(function* () {
-        const launches = yield* ThreadLaunch.ThreadLaunchService;
-        const threads = yield* ThreadManagement.ThreadManagementService;
-        const { threadId } = yield* launches.launch({
-          ...launchInput({ command: "profile-create" }),
-          agentProfile: {
-            scope: "user",
-            version: 1,
-            driverKind: codexAdapter.driver,
-            name: "review",
-            instructions: "Review.",
-            modelSelection,
-            launchFingerprint: "accepted",
-          },
-        });
-        const request = {
-          ...launchInput({ command: "profile-first", message: "Check this" }),
-          threadId,
-          reuseExistingThread: true,
-        };
-        yield* Effect.flip(
-          launches.launch({ ...request, commandId: CommandId.make("profile-create") }),
-        );
-        assert.equal((yield* threads.getThreadProjection(threadId)).messages.length, 0);
-        yield* launches.launch(request);
-        const retried = yield* launches.launch(request);
-        assert.equal(retried.threadId, threadId);
-        const remaining = yield* threads.getThreadProjection(threadId);
-        assert.equal(remaining.thread.agentProfile?.launchFingerprint, "accepted");
-        assert.equal(remaining.messages.length, 1);
-        assert.equal(remaining.runs.length, 1);
-      }).pipe(Effect.provide(fixture.layer));
-    }),
 );
 
 it.live("an agent's launch never starts work above the modes it asks for", () =>
