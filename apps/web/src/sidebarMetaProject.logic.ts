@@ -257,6 +257,34 @@ export function resolveMetaProjectNewThreadTarget<Member extends MetaProjectMemb
   return { kind: "choose", options };
 }
 
+export function threadSearchProjectTitles(projects: MetaProjectHierarchyTree["metaProjects"]) {
+  const byWorkspace = new Map<string, string[]>();
+  const byThread = new Map<string, string[]>();
+  for (const project of projects) {
+    for (const workspace of project.repositories) {
+      if (workspace.missing) continue;
+      const key = `${workspace.environmentId}:${workspace.projectId}`;
+      byWorkspace.set(key, [...(byWorkspace.get(key) ?? []), project.title]);
+    }
+    for (const thread of [...project.pmThreads, ...project.crossCuttingThreads]) {
+      if (thread.missing) continue;
+      const key = `${thread.environmentId}:${thread.threadId}`;
+      byThread.set(key, [...(byThread.get(key) ?? []), project.title]);
+    }
+  }
+  return (
+    thread: { environmentId: EnvironmentId; projectId: ProjectId; id: ThreadId },
+    workspace: string | null,
+  ) => {
+    const projects = byWorkspace.get(`${thread.environmentId}:${thread.projectId}`);
+    const direct = byThread.get(`${thread.environmentId}:${thread.id}`);
+    if (!projects && !direct) return workspace;
+    return [
+      ...new Set([...(direct ?? []), ...(projects ?? []), ...(workspace ? [workspace] : [])]),
+    ].join(" / ");
+  };
+}
+
 /** The sidebar scope keys of the project groups that hold any of the members. */
 export function metaProjectScopeKeys(
   members: ReadonlyArray<MetaProjectMemberRef>,

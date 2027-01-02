@@ -13,6 +13,7 @@ import {
   makeSidebarProjectDragId,
   metaProjectMemberAvailability,
   metaProjectScopeKeys,
+  threadSearchProjectTitles,
   scopedCheckoutRefs,
   parseMetaProjectDropId,
   resolveMetaProjectNewThreadTarget,
@@ -29,6 +30,17 @@ const projWeb = "proj-web" as ProjectId;
 const projApi = "proj-api" as ProjectId;
 const projSolo = "proj-solo" as ProjectId;
 const thPm = "th-pm" as ThreadId;
+
+it("keeps workspace and direct thread memberships in their environment when searching", () => {
+  const titles = threadSearchProjectTitles(sampleTree.metaProjects);
+  expect(titles({ environmentId: envLocal, projectId: projWeb, id: thPm }, "Web App")).toBe(
+    "Core Platform / Web App",
+  );
+  expect(titles({ environmentId: envRemote, projectId: projWeb, id: thPm }, "Other")).toBe("Other");
+  expect(titles({ environmentId: envLocal, projectId: projApi, id: thPm }, "API")).toBe(
+    "Core Platform / API",
+  );
+});
 
 const sampleTree: MetaProjectHierarchyTree = {
   metaProjects: [

@@ -21,6 +21,7 @@ export function threadPullRequestUpdatedAtMs(link: ThreadPullRequestLink): numbe
 }
 
 export interface ThreadSearchPullRequest {
+  readonly link: ThreadLinkedPullRequest | ThreadPullRequestLink;
   readonly number: number;
   readonly title: string | null;
   /** `owner/repo#123` and the pull request URL, matched only by a whole query. */
@@ -36,9 +37,10 @@ export function threadSearchPullRequests(thread: {
   readonly branchPullRequest?: ThreadLinkedPullRequest | null | undefined;
 }): ThreadSearchPullRequest[] {
   const entry = (
-    link: Pick<ThreadLinkedPullRequest, "number" | "repository" | "url">,
+    link: ThreadSearchPullRequest["link"],
     title: string | null,
   ): ThreadSearchPullRequest => ({
+    link,
     number: link.number,
     title,
     references: [`${link.repository}#${link.number}`, link.url],

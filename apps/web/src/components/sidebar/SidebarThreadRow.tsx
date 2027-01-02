@@ -1,4 +1,5 @@
 import { threadRuntimeCanArchive } from "@t3tools/client-runtime/state/models";
+import { ThreadSearchLinks } from "../ThreadSearchLinks";
 import { useSharedThreadPullRequestBadge } from "~/state/pullRequests";
 import { useAtomMount, useAtomValue } from "@effect/atom-react";
 import { asLaunchingThread } from "@t3tools/client-runtime/state/thread-inbox";
@@ -2656,13 +2657,17 @@ export const SidebarSearchResultRow = memo(function SidebarSearchResultRow(props
               <ThreadSearchPullRequestNumber
                 thread={thread}
                 query={props.searchQuery}
-                enabled={leaseLiveStatus}
                 settled={props.isSettled}
               />
             </span>
             <span className="min-w-8 shrink-0 text-right text-xs text-muted-foreground/55 tabular-nums">
               <RelativeTimeLabel timestamp={resolveThreadActivityTimestamp(thread)} />
             </span>
+          </span>
+          <span className="flex flex-wrap gap-x-1 text-xs text-muted-foreground">
+            <bdi className="wrap-anywhere">{props.projectDisplayName ?? props.project?.title}</bdi>
+            {props.environmentLabel ? <bdi>{props.environmentLabel}</bdi> : null}
+            {props.isSettled ? <span>{gt({ context: "thread status" })`Settled`}</span> : null}
           </span>
           {props.searchMatch ? (
             <ThreadSearchMatchExcerpt
@@ -2675,6 +2680,11 @@ export const SidebarSearchResultRow = memo(function SidebarSearchResultRow(props
           ) : null}
         </span>
       </ThreadHoverCardTrigger>
+      <ThreadSearchLinks
+        thread={thread}
+        query={props.searchQuery}
+        onOpen={() => props.onSelect(props.thread)}
+      />
     </li>
   );
 });

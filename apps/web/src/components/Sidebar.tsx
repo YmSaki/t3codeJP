@@ -26,7 +26,12 @@ import { useEnvironments } from "../state/environments";
 import { readThreadShells } from "../state/entities";
 import { readProjectThreadCount } from "../state/olderSettledShelf";
 import { useLinkedEnvironments } from "../state/peerLinks";
-import { metaProjectEnvironment, useMetaProject, useMetaProjectTree } from "../state/metaProjects";
+import {
+  metaProjectEnvironment,
+  useMetaProject,
+  useMetaProjectTree,
+  useThreadSearchProjectTitles,
+} from "../state/metaProjects";
 import { useAtomCommand } from "../state/use-atom-command";
 import { openRepository } from "../state/repositoryNavigation";
 import { MetaProjectDialog } from "./metaProject/MetaProjectDialog";
@@ -2127,12 +2132,14 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const searchCandidates = isSearchingThreads
     ? filterSearchableThreads(searchableThreads)
     : searchableThreads;
+  const withProjectTitles = useThreadSearchProjectTitles();
   const searchProjectTitleOf = (thread: EnvironmentThreadShell) => {
     const key = `${thread.environmentId}:${thread.projectId}` as const;
     const project = projectByKey.get(key);
-    return project && !project.isScratch
-      ? (projectDisplayNameByKey.get(key) ?? project.title)
-      : null;
+    return withProjectTitles(
+      thread,
+      project && !project.isScratch ? (projectDisplayNameByKey.get(key) ?? project.title) : null,
+    );
   };
   const searchEnvironmentLabelOf =
     environmentLabelById.size > 1
@@ -4695,7 +4702,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                   settledThreadKeys={settledThreadKeys}
                   projectByKey={projectByKey}
                   projectIconFallbacksByKey={projectIconFallbacksByKey}
-                  projectDisplayNameByKey={projectDisplayNameByKey}
+                  projectTitleOf={searchProjectTitleOf}
                   environmentLabelById={environmentLabelById}
                   environmentMachineById={environmentMachineById}
                   providerEntriesByEnvironment={providerEntriesByEnvironment}

@@ -5,6 +5,7 @@ import * as Equal from "effect/Equal";
 import * as Option from "effect/Option";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
+import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { useMessages, msg } from "gt-react";
 import { useContext } from "react";
 
@@ -97,6 +98,23 @@ export function useEnvironmentQueryData<A, E>(
   atom: Atom.Atom<AsyncResult.AsyncResult<A, E>> | null,
 ): A | null {
   return useAtomValue(environmentQueryDataAtom<A, E>(atom ?? EMPTY_ASYNC_RESULT_ATOM));
+}
+
+/** Search must not mount even a warm query: mounting can start a revalidation. */
+export function peekEnvironmentQueryData<A, E>(
+  registry: AtomRegistry.AtomRegistry,
+  query: Atom.Atom<AsyncResult.AsyncResult<A, E>>,
+  fallback?: Atom.Atom<AsyncResult.AsyncResult<A, E>>,
+): A | null {
+  const nodes = registry.getNodes();
+  const held = (nodes.get(query) ?? nodes.get(query.initialValueTarget ?? query))?.valueOption() as
+    | Option.Option<AsyncResult.AsyncResult<A, E>>
+    | undefined;
+  if (!held || Option.isNone(held) || AsyncResult.isInitial(held.value)) {
+    return fallback ? peekEnvironmentQueryData(registry, fallback) : null;
+  }
+  // Failure and a successful null both supersede older detail, including after access is revoked.
+  return AsyncResult.isSuccess(held.value) ? held.value.value : null;
 }
 
 type QueryResultAtom = Atom.Atom<AsyncResult.AsyncResult<unknown, unknown>>;

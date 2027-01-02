@@ -11,7 +11,11 @@ import type {
 } from "@t3tools/contracts/metaProject";
 
 import { connectionAtomRuntime } from "../connection/runtime";
-import { useEnvironmentQuery, type EnvironmentQueryView } from "./query";
+import { threadSearchProjectTitles } from "../sidebarMetaProject.logic";
+import { RegistryContext } from "@effect/atom-react";
+import { useContext } from "react";
+import { usePrimaryEnvironmentId } from "./environments";
+import { peekEnvironmentQueryData, useEnvironmentQuery, type EnvironmentQueryView } from "./query";
 
 export const metaProjectEnvironment = createMetaProjectEnvironmentAtoms(connectionAtomRuntime);
 
@@ -50,6 +54,19 @@ export function useMetaProject(
           },
         }),
   );
+}
+
+export function useThreadSearchProjectTitles() {
+  const environmentId = usePrimaryEnvironmentId();
+  const registry = useContext(RegistryContext);
+  const tree =
+    environmentId === null
+      ? null
+      : peekEnvironmentQueryData(
+          registry,
+          metaProjectEnvironment.tree({ environmentId, input: {} }),
+        );
+  return threadSearchProjectTitles(tree?.metaProjects ?? []);
 }
 
 export function useMetaProjectTree(

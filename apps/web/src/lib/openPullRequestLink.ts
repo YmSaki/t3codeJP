@@ -322,7 +322,12 @@ export function useOpenPrLink(threadRef?: ScopedThreadRef) {
   const m = useMessages();
   const openChangeRequest = useOpenChangeRequestLink(threadRef);
   const openLink = useOpenLink(threadRef);
-  return (event: MouseEvent<HTMLElement>, prUrl: string, targetThreadRef?: ScopedThreadRef) => {
+  return (
+    event: MouseEvent<HTMLElement>,
+    prUrl: string,
+    targetThreadRef?: ScopedThreadRef,
+    onPreviewOpened?: () => void,
+  ) => {
     if (event.button > 1) return false;
     event.stopPropagation();
     const openInBrowser = shouldOpenPullRequestExternally(event);
@@ -334,16 +339,18 @@ export function useOpenPrLink(threadRef?: ScopedThreadRef) {
     event.preventDefault();
     if (!openInBrowser && openChangeRequest(event, prUrl, targetThreadRef)) return true;
 
-    void openLink(prUrl, { event, threadRef: targetThreadRef }).catch((error: unknown) => {
-      console.error(error);
-      toastManager.add(
-        stackedThreadToast({
-          type: "error",
-          title: m(msg("Unable to open pull request link")),
-          description: thrownErrorMessage(error, m) ?? m(msg("An error occurred.")),
-        }),
-      );
-    });
+    void openLink(prUrl, { event, threadRef: targetThreadRef, onPreviewOpened }).catch(
+      (error: unknown) => {
+        console.error(error);
+        toastManager.add(
+          stackedThreadToast({
+            type: "error",
+            title: m(msg("Unable to open pull request link")),
+            description: thrownErrorMessage(error, m) ?? m(msg("An error occurred.")),
+          }),
+        );
+      },
+    );
     return false;
   };
 }
