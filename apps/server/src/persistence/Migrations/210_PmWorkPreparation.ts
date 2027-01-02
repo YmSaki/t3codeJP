@@ -20,7 +20,11 @@ export default Effect.gen(function* () {
   // is still shown by a live fork inside this transaction.
   yield* sql`
     CREATE TRIGGER pm_reserved_thread AFTER INSERT ON orchestration_events
-    WHEN NEW.event_type IN ('thread.created','thread.metadata-updated')
+    WHEN NEW.aggregate_kind = 'thread' AND NEW.event_type IN ('thread.created','thread.metadata-updated')
+      AND EXISTS (SELECT 1 FROM pm_work_reservations)
+      -- Replay can store opaque payloads. A reserved parent must still pass the checks below.
+      AND (EXISTS (SELECT 1 FROM pm_work_reservations WHERE parent_thread_id = NEW.stream_id)
+        OR json_valid(NEW.payload_json))
     BEGIN
       SELECT RAISE(ABORT, 'Reserved work package')
       WHERE EXISTS (
