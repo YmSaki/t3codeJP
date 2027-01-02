@@ -3075,11 +3075,20 @@ it.live(
           expect(resumed.thread.branch).toBe(stopped.thread.branch);
           expect(yield* fileSystem.readFileString(artifact)).toBe("progress");
 
+          yield* a.pm.setThreadRole({
+            threadId: parentThreadId,
+            role: "pm",
+            metaProjectId: metaProject.id,
+            policy: {
+              ...(yield* a.pm.getConfig(parentThreadId)).policy,
+              requireWorktreeIsolation: false,
+            },
+          });
           const named = { ...isolated, clientRequestId: "named", baseRef: "main" };
           yield* Ref.set(b.descriptor, olderBox);
           const unsupported = yield* a.call("delegate_task", named);
           expect(JSON.stringify(unsupported.content)).toContain("Update the linked environment");
-          const unsupportedBatch = yield* batch(true, "main");
+          const unsupportedBatch = yield* batch(undefined, "main");
           expect(JSON.stringify(unsupportedBatch.content)).toContain(
             "Update the linked environment",
           );
@@ -3087,13 +3096,34 @@ it.live(
           const missing = yield* a.call("delegate_task", { ...named, baseRef: "absent" });
           expect(missing.isError).toBe(true);
           expect(JSON.stringify(missing.content)).toContain("absent");
-          expect((yield* batch(true, "absent")).isError).toBe(true);
+          expect((yield* batch(undefined, "absent")).isError).toBe(true);
           expect((yield* a.call("delegate_task", { ...named, isolation: "shared" })).isError).toBe(
             true,
           );
-          expect((yield* batch(false, "main")).structuredContent).toMatchObject({
-            rejected: [{ reason: "worktree_required" }],
-          });
+          expect((yield* batch(false, "main")).isError).toBe(true);
+          const unfetched = yield* output(repo, [
+            "--git-dir=origin.git",
+            "-c",
+            "user.email=test@example.com",
+            "-c",
+            "user.name=Test",
+            "commit-tree",
+            "refs/heads/main^{tree}",
+            "-m",
+            "only on remote",
+          ]);
+          yield* runGit(["config", "remote.origin.promisor", "true"]);
+          const unavailable = yield* a.call("delegate_task", { ...named, baseRef: unfetched });
+          expect(unavailable.isError).toBe(true);
+          expect(
+            yield* spawner.exitCode(
+              ChildProcess.make("git", ["--no-lazy-fetch", "cat-file", "-e", unfetched], {
+                cwd: repo,
+              }),
+            ),
+          ).not.toBe(0);
+          yield* runGit(["config", "remote.origin.promisor", "false"]);
+          yield* runGit(["tag", "main", "local"]);
           expect(
             (yield* output(repo, ["worktree", "list", "--porcelain"])).match(/^worktree /gm),
           ).toHaveLength(4);
@@ -3101,13 +3131,14 @@ it.live(
           drop = true;
           expect((yield* a.call("delegate_task", named)).isError).toBe(true);
           const lostDirect = lost;
-          expect((yield* batch(true, "main")).isError).toBe(true);
+          expect((yield* batch(undefined, "main")).isError).toBe(true);
           const lostBatch = lost;
           drop = false;
+          yield* runGit(["tag", "-d", "main"]);
           yield* runGit(["branch", "-D", "main"]);
           const replay = yield* a.call("delegate_task", named);
           expect(replay.isError, JSON.stringify(replay.content)).toBe(false);
-          const replayBatch = yield* batch(true, "main");
+          const replayBatch = yield* batch(undefined, "main");
           expect(replayBatch.isError, JSON.stringify(replayBatch.content)).toBe(false);
           const directId = childOf(replay);
           const batchId = (
@@ -3118,7 +3149,7 @@ it.live(
           expect(directId).not.toBe(batchId);
           yield* Ref.set(b.descriptor, olderBox);
           expect(childOf(yield* a.call("delegate_task", named))).toBe(directId);
-          expect((yield* batch(true, "main")).structuredContent).toMatchObject({
+          expect((yield* batch(undefined, "main")).structuredContent).toMatchObject({
             dispatched: [{ threadId: batchId }],
           });
           yield* prepared(directId);

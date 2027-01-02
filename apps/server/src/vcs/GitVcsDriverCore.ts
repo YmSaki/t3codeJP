@@ -2475,12 +2475,17 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       ),
     );
 
-  const branchExists = (cwd: string, refName: string): Effect.Effect<boolean, GitCommandError> =>
+  const branchExists = (
+    cwd: string,
+    refName: string,
+    env?: ExecuteGitOptions["env"],
+  ): Effect.Effect<boolean, GitCommandError> =>
     executeGit(
       "GitVcsDriver.branchExists",
       cwd,
       ["show-ref", "--verify", "--quiet", `refs/heads/${refName}`],
       {
+        ...(env && { env }),
         allowNonZeroExit: true,
         timeoutMs: 5_000,
       },
@@ -10428,8 +10433,12 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
   });
 
   // Git refuses, or resolves to nothing, a name that a branch and a tag share.
-  const qualifyBranchName = Effect.fnUntraced(function* (cwd: string, refName: string) {
-    return !refName.startsWith("refs/") && (yield* branchExists(cwd, refName))
+  const qualifyBranchName = Effect.fnUntraced(function* (
+    cwd: string,
+    refName: string,
+    env?: ExecuteGitOptions["env"],
+  ) {
+    return !refName.startsWith("refs/") && (yield* branchExists(cwd, refName, env))
       ? `refs/heads/${refName}`
       : refName;
   });
@@ -11962,6 +11971,17 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
   const resolveCommit: GitVcsDriver.GitVcsDriver["Service"]["resolveCommit"] = Effect.fn(
     "resolveCommit",
   )(function* (input) {
+    if (input.localWorktreeBase) {
+      const env = { GIT_NO_LAZY_FETCH: "1", GIT_ALLOW_PROTOCOL: "" };
+      const ref = yield* qualifyBranchName(input.cwd, input.revision, env);
+      const sha = yield* runGitStdoutWithOptions(
+        "GitVcsDriver.resolveCommit",
+        input.cwd,
+        ["rev-parse", "--verify", "--end-of-options", `${ref}^{commit}`],
+        { env },
+      );
+      return { commitSha: sha.trim() };
+    }
     const commitSha = yield* runGitStdout("GitVcsDriver.resolveCommit", input.cwd, [
       "rev-parse",
       "--verify",

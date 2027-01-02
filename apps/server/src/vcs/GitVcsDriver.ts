@@ -296,6 +296,7 @@ export interface GitFetchRefInput {
 export interface GitResolveCommitInput {
   cwd: string;
   revision: string;
+  localWorktreeBase?: boolean;
 }
 
 export interface GitResolveCommitResult {

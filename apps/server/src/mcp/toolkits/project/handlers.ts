@@ -510,7 +510,7 @@ const launchesThread = McpToolAccess.startsThreads(
           if (revision.startsWith("-") || revision.startsWith(":")) return yield* invalidBase;
           const git = yield* GitVcsDriver.GitVcsDriver;
           const resolved = yield* git
-            .resolveCommit({ cwd: project.workspaceRoot, revision })
+            .resolveCommit({ cwd: project.workspaceRoot, revision, localWorktreeBase: true })
             .pipe(Effect.mapError(() => invalidBase));
           baseRef = resolved.commitSha;
         }
