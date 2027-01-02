@@ -247,6 +247,13 @@ export function derivePendingApprovals(
   return [...approvals].toSorted((left, right) => left.createdAt.localeCompare(right.createdAt));
 }
 
+export function announcedUserInputRequestId(
+  card: ThreadPendingUserInput | null,
+  shellRequestId: string | null,
+) {
+  return card !== null && !card.awaitingDelegator ? card.requestId : shellRequestId;
+}
+
 export function derivePendingUserInputs(
   inputs: ReadonlyArray<ThreadPendingUserInput>,
 ): ThreadPendingUserInput[] {

@@ -299,7 +299,7 @@ const make = Effect.gen(function* () {
         for (const task of parent.subagents) {
           if (
             task.origin !== "app_owned" ||
-            task.completionWake !== "settled_only" ||
+            (task.completionWake !== "settled_only" && task.completionWake !== "always") ||
             task.completionDelivery?.state === "disposed" ||
             task.childThreadId === null
           ) {
@@ -317,11 +317,17 @@ const make = Effect.gen(function* () {
             if (
               request.kind !== "user_input" ||
               request.status !== "pending" ||
-              !questionBlocksWork(request)
+              !questionBlocksWork(request) ||
+              (task.completionWake === "always" && !request.blocking)
             ) {
               continue;
             }
-            yield* wakeParent(task, request).pipe(
+            // Returning a question from delegate_task(wait) also upgrades its wake policy.
+            const wake =
+              task.completionWake === "always"
+                ? deliverQuestion(task.childThreadId, request.id, undefined)
+                : wakeParent(task, request);
+            yield* wake.pipe(
               Effect.catchCause((cause) =>
                 Effect.logWarning("catching up a delegated task question failed", {
                   taskId: task.id,

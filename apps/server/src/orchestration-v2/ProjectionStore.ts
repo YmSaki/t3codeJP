@@ -10794,7 +10794,13 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 AND continuation.thread_id = reply.thread_id
                 WHERE reply.thread_id = request.thread_id
                 AND reply.message_id = 'async-answer:' || request.runtime_request_id
-                AND json_extract(continuation.payload_json,'$.startedAt') IS NOT NULL) AS resumed
+                AND json_extract(continuation.payload_json,'$.startedAt') IS NOT NULL
+                AND (json_extract(continuation.payload_json,'$.userMessageId') = reply.message_id
+                  OR EXISTS (SELECT 1 FROM orchestration_v2_projection_turn_items receipt
+                    WHERE receipt.thread_id = reply.thread_id AND receipt.run_id = reply.run_id
+                    AND receipt.type = 'user_message' AND receipt.status = 'completed'
+                    AND json_extract(receipt.payload_json,'$.messageId') = reply.message_id
+                    AND json_extract(receipt.payload_json,'$.inputIntent') IN ('steer','promoted_queued_to_steer')))) AS resumed
             FROM ranked
             JOIN orchestration_v2_projection_runtime_requests request ON request.rowid = ranked.request_row
             JOIN orchestration_v2_projection_turn_items item ON item.rowid = ranked.item_row

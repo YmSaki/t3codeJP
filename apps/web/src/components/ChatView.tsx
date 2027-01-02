@@ -224,6 +224,7 @@ import { isElectron } from "../env";
 import { useActiveThreadRef } from "../hooks/useActiveThreadRef";
 import { formatAssistantCitationForComposer } from "../composer-logic";
 import {
+  announcedUserInputRequestId,
   deriveTimelineEntriesFromVisibleTurnItems,
   derivePhase,
   deriveActiveWorkStartedAt,
@@ -4442,9 +4443,12 @@ export default function ChatView(props: ChatViewProps) {
                   }
                   awaitingRequestId={
                     activePendingApproval?.requestId ??
-                    (activePendingUserInput?.awaitingDelegator
-                      ? null
-                      : (activePendingUserInput?.requestId ?? null))
+                    announcedUserInputRequestId(
+                      activePendingUserInput,
+                      activeThreadShell?.hasPendingUserInput
+                        ? (activeThreadShell.source.pendingRuntimeRequest?.id ?? null)
+                        : null,
+                    )
                   }
                   activeTurnStartedAt={activeWorkStartedAt}
                   providerStartingLabel={

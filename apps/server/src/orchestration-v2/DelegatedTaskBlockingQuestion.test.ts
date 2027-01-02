@@ -78,7 +78,10 @@ const askedQuestions: readonly [OrchestrationV2UserInputQuestion] = [
 ];
 
 /** A parent that delegated one task whose child turn is running, as `delegate_task` leaves it. */
-const seedDelegatedTask = Effect.fn("test.seedDelegatedTask")(function* (key: string) {
+const seedDelegatedTask = Effect.fn("test.seedDelegatedTask")(function* (
+  key: string,
+  completionWake: "always" | "settled_only" = "always",
+) {
   const orchestrator = yield* Orchestrator.OrchestratorV2;
   const projections = yield* ProjectionStore.ProjectionStoreV2;
   const eventSink = yield* EventSink.EventSinkV2;
@@ -116,7 +119,7 @@ const seedDelegatedTask = Effect.fn("test.seedDelegatedTask")(function* (key: st
     parentRunId: parentRun.id,
     parentNodeId: parentRun.rootNodeId!,
     task: "Plan the migration",
-    completionWake: "always",
+    completionWake,
     modelSelection,
     runtimeMode: "full-access",
     interactionMode: "default",
@@ -501,7 +504,34 @@ it.layer(layerTest)("delegated task blocking questions", (it) => {
           },
         ],
       });
-      assert.isTrue((yield* readBoard).tasks[0]?.question?.resumed);
+      const item = (yield* projection.getThreadRecords(seeded.childThreadId, [
+        "turnItems",
+      ])).turnItems.find((i) => i.type === "user_message" && i.messageId === answer.id);
+      if (item?.type !== "user_message") throw new Error("missing answer item");
+      for (const status of ["pending", "cancelled", "completed"] as const) {
+        yield* sink.write({
+          events: [
+            {
+              ...common,
+              type: "turn-item.updated",
+              id: EventId.make("receipt-" + status),
+              runId: seeded.childRun.id,
+              payload: { ...item, runId: seeded.childRun.id, inputIntent: "steer", status },
+            },
+          ],
+        });
+        assert.equal((yield* readBoard).tasks[0]?.question?.resumed, status === "completed");
+      }
+      yield* sink.write({
+        events: [
+          {
+            ...common,
+            type: "turn-item.updated",
+            id: EventId.make("requeued-item"),
+            payload: item,
+          },
+        ],
+      });
       yield* sink.write({
         events: [
           {
@@ -554,6 +584,49 @@ it.layer(layerTest)("delegated task blocking questions", (it) => {
       );
       assert.isTrue(board.tasks[0]?.question?.resumed);
     }),
+  );
+
+  it.effect(
+    "recovers a blocking wait after the caller switches to always and finishes without deciding",
+    () =>
+      Effect.gen(function* () {
+        const seeded = yield* seedDelegatedTask("wait-mode", "settled_only");
+        const id = yield* ask(seeded, "wait-mode");
+        const store = yield* ProjectionStore.ProjectionStoreV2;
+        const threadId = seeded.parentThreadId;
+        const read = store.getThreadRecords(threadId, ["runs", "messages"]);
+        const parent = (yield* read).runs[0]!;
+        yield* reactToRequest(seeded, id);
+        assert.lengthOf((yield* read).runs, 1);
+        yield* Orchestrator.OrchestratorV2.use((engine) =>
+          engine.dispatch({
+            type: "delegated_task.wake-policy",
+            commandId: CommandId.make("wait-finished"),
+            parentThreadId: threadId,
+            taskId: seeded.task.id,
+            completionWake: "always",
+          }),
+        );
+        const reactor = yield* DelegatedTaskQuestionReactor.DelegatedTaskQuestionReactor;
+        const finish = (run: OrchestrationV2Run) =>
+          Effect.gen(function* () {
+            const occurredAt = yield* DateTime.now;
+            const event = {
+              type: "run.updated" as const,
+              threadId,
+              id: EventId.make("wait-finished-" + run.id),
+              runId: run.id,
+              occurredAt,
+              payload: { ...run, status: "completed" as const, completedAt: occurredAt },
+            };
+            yield* (yield* EventSink.EventSinkV2).write({ events: [event] });
+            yield* reactor.handle(event);
+          });
+        yield* finish(parent);
+        const wake = (yield* read).runs.find((r) => r.id !== parent.id);
+        if (wake) yield* finish(wake);
+        assert.isNull((yield* store.getRuntimeRequest(seeded.childThreadId, id))?.escalation);
+      }),
   );
 
   it.effect("hands an unanswered wake to the user only after its own run ends", () =>

@@ -115,7 +115,7 @@ import {
   withLegacyUltracodeEffort,
 } from "@t3tools/shared/model";
 import { foldSearchText } from "@t3tools/shared/path";
-import { ACTIVE_RUN_STATUSES } from "@t3tools/contracts/orchestrationV2";
+import { ACTIVE_RUN_STATUSES, questionBlocksWork } from "@t3tools/contracts/orchestrationV2";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import { runRanAfter } from "@t3tools/shared/orchestrationV2ThreadError";
 import { replaceHiddenModel } from "@t3tools/shared/listedModels";
@@ -2780,7 +2780,7 @@ const make = Effect.gen(function* () {
             (request) =>
               request.kind === "user_input" &&
               request.status === "pending" &&
-              request.responseCapability.type === "live",
+              questionBlocksWork(request),
           )),
       pendingApproval:
         isTerminalTaskStatus(status) || task.completionDelivery?.state === "disposed"

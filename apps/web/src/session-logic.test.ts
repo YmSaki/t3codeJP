@@ -28,6 +28,7 @@ import * as DateTime from "effect/DateTime";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
+  announcedUserInputRequestId,
   derivePendingUserInputs,
   deriveCanInterruptRunningThread,
   deriveTimelineEntriesFromVisibleTurnItems,
@@ -74,6 +75,11 @@ it("shows escalations, ordinary questions, then delegator checks regardless of a
     dismissible: true,
     questions: [],
   };
+  const held = { ...card, awaitingDelegator: true as const };
+  expect(announcedUserInputRequestId(held, null)).toBeNull();
+  expect(announcedUserInputRequestId(held, card.requestId)).toEqual(
+    announcedUserInputRequestId({ ...card, escalation: null }, card.requestId),
+  );
   const ordered = derivePendingUserInputs([
     { ...card, awaitingDelegator: true },
     { ...card, createdAt: "2026-06-20T02:00:00Z", requestId: RuntimeRequestId.make("ordinary") },
