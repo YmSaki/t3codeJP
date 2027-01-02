@@ -166,6 +166,7 @@ export function resolveListedAncestorThreadRef(
 }
 
 const requestOf = (thread: OrchestrationV2ThreadShell): PendingSubagentRequest | null => {
+  if (thread.pendingRuntimeRequest?.awaitingDelegator) return null;
   const kind = thread.pendingRuntimeRequest?.kind;
   if (kind === undefined || kind === "auth_refresh") return null;
   return kind === "user_input" ? "user_input" : "approval";

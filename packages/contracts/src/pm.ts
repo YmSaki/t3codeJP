@@ -12,7 +12,7 @@ import {
   ThreadId,
   TrimmedNonEmptyString,
 } from "./baseSchemas.ts";
-import { OrchestrationV2Subagent } from "./orchestrationV2.ts";
+import { DelegatedQuestionSummary, OrchestrationV2Subagent } from "./orchestrationV2.ts";
 import { ProviderDriverKind, ProviderInstanceId } from "./providerInstance.ts";
 import { RuntimeMode } from "./providerPolicy.ts";
 
@@ -110,6 +110,7 @@ export type PmBoardSnapshot = typeof PmBoardSnapshot.Type;
  * `threadId` is null when its target is gone; `stoppable` says whether Stop all reaches it.
  */
 export const PmBoardDelegatedTask = Schema.Struct({
+  question: Schema.optional(DelegatedQuestionSummary),
   taskId: NodeId,
   environmentId: EnvironmentId,
   threadId: Schema.NullOr(ThreadId),

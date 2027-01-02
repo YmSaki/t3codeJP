@@ -6,6 +6,7 @@ import {
   MessageId,
   NodeId,
   ProjectId,
+  ProviderSessionId,
   RuntimeRequestId,
   ThreadId,
   TurnItemId,
@@ -351,6 +352,7 @@ it.layer(layerTest)("delegated task blocking questions", (it) => {
         assert.equal(continuations.length, 1);
         assert.equal(continuations[0]?.delegatedTaskId, undefined);
         if (first === "parent") {
+          assert.include(answerMessages[0]!.text, "The issue scopes the migration to the server.");
           assert.deepEqual(request?.answeredBy, {
             type: "agent",
             threadId: seeded.parentThreadId,
@@ -384,6 +386,180 @@ it.layer(layerTest)("delegated task blocking questions", (it) => {
           [1, "completed", "result_available"],
         );
       }),
+  );
+
+  it.effect(
+    "keeps an escalated decision open for the user and reports the answer on the board",
+    () =>
+      Effect.gen(function* () {
+        const seeded = yield* seedDelegatedTask("decision");
+        const requestId = yield* ask(seeded, "decision");
+        yield* endChildRun(seeded.childThreadId, seeded.childRun, "completed");
+        const engine = yield* Orchestrator.OrchestratorV2;
+        const target = { threadId: seeded.childThreadId, requestId };
+        const missing = yield* Effect.exit(
+          engine.dispatch({
+            ...target,
+            type: "runtime-request.agent-respond",
+            responderThreadId: seeded.parentThreadId,
+            commandId: CommandId.make("no-reason"),
+            answers: { scope: "Server" },
+          }),
+        );
+        assert.isTrue(Exit.isFailure(missing));
+        const escalation = {
+          reason: "Product scope needs a decision.",
+          options: "Server limits migration. All also changes the client.",
+          recommendation: "Server",
+          reference: "#42",
+        };
+        const command = {
+          ...target,
+          type: "runtime-request.escalate" as const,
+          responderThreadId: seeded.parentThreadId,
+          escalation,
+          commandId: CommandId.make("escalate"),
+        };
+        yield* Effect.flip(
+          engine.dispatch({
+            ...command,
+            responderThreadId: seeded.childThreadId,
+            commandId: CommandId.make("self"),
+          }),
+        );
+        const store = yield* ProjectionStore.ProjectionStoreV2;
+        assert.isTrue((yield* store.getThreadShell(seeded.childThreadId))?.pendingRuntimeRequest?.awaitingDelegator);
+        yield* engine.dispatch(command);
+        yield* engine.dispatch(command);
+        assert.isTrue((yield* store.getThreadShell(seeded.childThreadId))?.pendingRuntimeRequest?.userOnly);
+        const held = yield* readTask(seeded);
+        assert.equal(held.workState, "waiting_for_decision");
+        assert.deepEqual(
+          held.child.runtimeRequests.find((r) => r.id === requestId)?.escalation,
+          escalation,
+        );
+        const projections = yield* ProjectionStore.ProjectionStoreV2;
+        const readBoard = projections.listDirectAppOwnedTasks(seeded.parentThreadId, {
+          finishedLimit: 10,
+        });
+        assert.deepEqual((yield* readBoard).tasks[0]?.question?.escalation, escalation);
+        yield* Effect.flip(answerFrom(seeded, requestId, "late-parent", "parent"));
+        yield* answerFrom(seeded, requestId, "user-decides", "user");
+        const resumed = yield* readTask(seeded);
+        assert.deepEqual(
+          resumed.child.runtimeRequests.find((r) => r.id === requestId)?.answeredBy,
+          { type: "user" },
+        );
+        assert.equal(
+          resumed.child.runs.filter((r) => r.userMessageId === `async-answer:${requestId}`).length,
+          1,
+        );
+        assert.deepEqual((yield* readBoard).tasks[0]?.question?.answeredBy, { type: "user" });
+      }),
+  );
+
+  it.effect("does not let the parent's answer authorize the next tool call", () =>
+    Effect.gen(function* () {
+      const seeded = yield* seedDelegatedTask("approval");
+      const id = yield* ask(seeded, "approval");
+      yield* endChildRun(seeded.childThreadId, seeded.childRun, "completed");
+      yield* answerFrom(seeded, id, "specification", "parent");
+      const { child } = yield* readTask(seeded);
+      const next = child.runs.find((run) => run.userMessageId === `async-answer:${id}`)!;
+      const sink = yield* EventSink.EventSinkV2;
+      const now = yield* DateTime.now;
+      const requestId = RuntimeRequestId.make("permission-after-specification");
+      const common = { threadId: seeded.childThreadId, runId: next.id, occurredAt: now };
+      yield* sink.write({
+        events: [
+          {
+            ...common,
+            id: EventId.make("approval-running"),
+            type: "run.updated",
+            payload: { ...next, status: "running", startedAt: now },
+          },
+          {
+            ...common,
+            id: EventId.make("permission-pending"),
+            type: "runtime-request.updated",
+            payload: {
+              id: requestId,
+              nodeId: next.rootNodeId!,
+              providerTurnId: null,
+              nativeRequestRef: null,
+              kind: "command",
+              status: "pending",
+              responseCapability: {
+                type: "live",
+                providerSessionId: ProviderSessionId.make("fixture"),
+              },
+              createdAt: now,
+              resolvedAt: null,
+            },
+          },
+        ],
+      });
+      yield* Effect.flip(answerFrom(seeded, requestId, "cannot-approve", "parent"));
+      const after = yield* readTask(seeded);
+      assert.equal(after.child.runtimeRequests.find((r) => r.id === requestId)?.status, "pending");
+      const board = yield* (yield* ProjectionStore.ProjectionStoreV2).listDirectAppOwnedTasks(
+        seeded.parentThreadId,
+        { finishedLimit: 10 },
+      );
+      assert.deepEqual(
+        board.tasks[0]?.question?.answeredBy,
+        child.runtimeRequests.find((r) => r.id === id)?.answeredBy,
+      );
+      assert.isTrue(board.tasks[0]?.question?.resumed);
+    }),
+  );
+
+  it.effect("hands an unanswered wake to the user only after its own run ends", () =>
+    Effect.gen(function* () {
+      const seeded = yield* seedDelegatedTask("undecided");
+      const id = yield* ask(seeded, "undecided");
+      yield* reactToRequest(seeded, id);
+      const reactor = yield* DelegatedTaskQuestionReactor.DelegatedTaskQuestionReactor;
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const parent = yield* projections.getThreadRecords(seeded.parentThreadId, ["runs"]);
+      const wake = parent.runs.find((r) =>
+        r.userMessageId?.startsWith("message:delegated-task-question:"),
+      )!;
+      for (const run of [parent.runs[0]!, wake]) {
+        yield* reactor.handle({
+          id: EventId.make(`finished:${run.id}`),
+          threadId: seeded.parentThreadId,
+          runId: run.id,
+          occurredAt: yield* DateTime.now,
+          type: "run.updated",
+          payload: { ...run, status: "completed" },
+        });
+        const question = yield* projections.getRuntimeRequest(seeded.childThreadId, id);
+        assert.equal(question?.escalation, run === wake ? null : undefined);
+        assert.equal(question?.status, "pending");
+      }
+      yield* answerFrom(seeded, id, "after-fallback", "user");
+    }),
+  );
+
+  it.effect("recovers a missed wake cancellation without waking the parent again", () =>
+    Effect.gen(function* () {
+      const seeded = yield* seedDelegatedTask("lost-cancel");
+      const id = yield* ask(seeded, "lost-cancel");
+      yield* reactToRequest(seeded, id);
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const parent = yield* projections.getThreadRecords(seeded.parentThreadId, ["runs"]);
+      const wake = parent.runs.find((r) => r.userMessageId?.startsWith("message:delegated-task-question:"))!;
+      yield* Orchestrator.OrchestratorV2.use((engine)=>engine.dispatch({
+        type:"queued-run.cancel",threadId:seeded.parentThreadId,commandId:CommandId.make("cancel-delegator-wake"),runId:wake.id,
+      }));
+      yield* reactToRequest(seeded,id);
+      yield* reactToRequest(seeded,id);
+      const question = yield* projections.getRuntimeRequest(seeded.childThreadId,id);
+      assert.equal(question?.escalation,null);
+      assert.equal(question?.status,"pending");
+      assert.lengthOf((yield* projections.getThreadRecords(seeded.parentThreadId, ["runs"])).runs,parent.runs.length);
+    }),
   );
 
   it.effect("continues a follow-up task with its delegator's answer", () =>

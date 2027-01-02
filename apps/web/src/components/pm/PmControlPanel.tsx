@@ -33,6 +33,7 @@ import {
 } from "lucide-react";
 import { useState } from "react";
 
+import { DelegatedDecision } from "./DelegatedDecision";
 import { PmThreadLinks } from "./PmReferences";
 import { PmWorkPlans } from "./PmWorkPlans";
 import { useNowMinuteMs } from "~/hooks/useNowMinute";
@@ -634,7 +635,8 @@ export function PmControlPanel(props: PmControlPanelProps) {
                             </p>
                           ) : null}
                         </button>
-                        {canOpen ? (
+                        {canOpen && worker.environmentId !== props.environmentId ? <p className="text-xs text-muted-foreground">{gt`Answer remote questions in the task thread. They bypass the PM.`}</p> : null}
+                      {canOpen ? (
                           <PmThreadLinks
                             environmentId={worker.environmentId}
                             threadId={worker.threadId}
@@ -691,6 +693,7 @@ export function PmControlPanel(props: PmControlPanelProps) {
                           />
                         ) : null}
                       </button>
+                      {canOpen && task.environmentId !== props.environmentId ? <p className="text-xs text-muted-foreground">{gt`Answer remote questions in the task thread. They bypass the PM.`}</p> : canOpen && task.question ? <DelegatedDecision question={task.question} /> : null}
                       {threadId !== null && canOpen ? (
                         <PmThreadLinks environmentId={task.environmentId} threadId={threadId} />
                       ) : null}

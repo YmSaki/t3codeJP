@@ -2074,12 +2074,15 @@ export const t3Default = (
         delivery: queued ? "queued" : input.mode === "restart" ? "restarted" : "steered",
       };
     }
+    case "t3_ask_delegator":
+      return { requestId: "request-scope" };
     case "t3_pending_request": {
       const question = pendingQuestion(sample, input.threadId);
       if (input.action === "list") return { requestIds: question ? [question.requestId] : [] };
       if (input.action === "read")
         return { requestId: input.requestId, questions: question?.questions };
-      if (question !== undefined) sample.answered.add(question.requestId);
+      if (question !== undefined && input.action === "respond")
+        sample.answered.add(question.requestId);
       return { sequence: 1 };
     }
     case "html_preview":

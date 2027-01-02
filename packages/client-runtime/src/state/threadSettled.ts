@@ -104,7 +104,7 @@ function threadRaisedHandWhileSnoozed(shell: ThreadSnoozeShell): boolean {
   // Snoozing an existing question means "ask me later". Only a new question
   // wakes it early; missing or invalid timestamps keep the request visible.
   if (
-    (shell.hasPendingUserInput || request?.kind === "user_input") &&
+    (shell.hasPendingUserInput || (request?.kind === "user_input" && !request.awaitingDelegator)) &&
     (shell.snoozedAt == null ||
       questionAt == null ||
       !(Date.parse(questionAt) <= Date.parse(shell.snoozedAt)))

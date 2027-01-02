@@ -34,7 +34,7 @@ export type ThreadListStatusInput = Pick<
 export type ThreadUnseenCompletionInput = Pick<EnvironmentThreadShell, "latestRun"> & {
   readonly lastVisitedAt?: string | null | undefined;
   readonly source?:
-    | Pick<EnvironmentThreadShell["source"], "latestRunQuiet" | "lastResultAt">
+    | (Pick<EnvironmentThreadShell["source"], "latestRunQuiet" | "lastResultAt"> & Partial<Pick<EnvironmentThreadShell["source"], "pendingRuntimeRequest">>)
     | undefined;
 };
 
@@ -43,6 +43,7 @@ export type ThreadListRowStatusInput = ThreadListStatusInput &
   Parameters<typeof hasUnseenPermissionDenial>[0];
 
 export function hasUnseenCompletion(thread: ThreadUnseenCompletionInput): boolean {
+  if (thread.latestRun?.status === "completed" && thread.source?.pendingRuntimeRequest?.awaitingDelegator) return false;
   // A scheduled check that said nothing has no result to mark Done, but the one before it may.
   const completedAtMs =
     thread.source?.latestRunQuiet === true

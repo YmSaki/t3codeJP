@@ -150,9 +150,10 @@ export const providerOptionDescriptors = (
 /** The task as its child receives it, with the role the caller asked for. */
 export function taskPrompt(input: OrchestratorMcpDelegateTaskInput): string {
   // Providers run a native slash command only when the prompt starts with one.
-  return input.role === undefined ||
-    input.role === "general" ||
-    SLASH_COMMAND_PATTERN.test(input.task.trimStart())
-    ? input.task
-    : `Act as the ${input.role} sub-agent for this task.\n\n${input.task}`;
+  if (SLASH_COMMAND_PATTERN.test(input.task.trimStart())) return input.task;
+  const role =
+    input.role === undefined || input.role === "general"
+      ? ""
+      : `Act as the ${input.role} sub-agent for this task.\n\n`;
+  return `${role}If blocked on a decision, use t3_ask_delegator instead of ending with a question.\n\n${input.task}`;
 }

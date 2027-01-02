@@ -40,7 +40,7 @@ const runUpdated = (id: string, status: string) =>
     },
   });
 
-const requestUpdated = (id: string, kind: string, status: string) =>
+const requestUpdated = (id: string, kind: string, status: string, decision: {blocking: true; escalation?: null} | undefined = undefined) =>
   decodeEvent({
     ...base,
     id,
@@ -50,6 +50,7 @@ const requestUpdated = (id: string, kind: string, status: string) =>
       nodeId: "node-1",
       providerTurnId: null,
       nativeRequestRef: null,
+      ...decision,
       kind,
       status,
       responseCapability: { type: "message" },
@@ -84,6 +85,10 @@ it("maps attention-worthy domain events to push candidates", () => {
         provider: "codex",
       },
     },
+    { event: requestUpdated("quiet", "user_input", "pending", {blocking: true}), expected: null },
+    { event: requestUpdated("decision", "user_input", "pending", {blocking: true, escalation: null}), expected: {
+        kind: "question_requested", occurredAt, threadId: "thread-1", runId: "run-1", requestId: "request-user_input", provider:"codex",
+      } },
     { event: requestUpdated("e3", "command", "resolved"), expected: null },
     { event: requestUpdated("e4", "auth_refresh", "pending"), expected: null },
     {

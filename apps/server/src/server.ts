@@ -911,7 +911,7 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
       yield* service.start();
     }),
   ).pipe(
-    Layer.provide(DelegatedTaskQuestionReactor.layer),
+    Layer.provide(DelegatedTaskQuestionReactor.layer.pipe(Layer.provide(layerPmStore))),
     Layer.provide(Layer.merge(ProjectionStoreV2.layer, RuntimeLayer.layerEventSink)),
   ),
   Layer.effectDiscard(

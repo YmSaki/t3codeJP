@@ -444,7 +444,9 @@ export const make = Effect.fn("PmService.make")(function* (serviceOptions?: PmSe
   )(function* (input) {
     const config = yield* getConfig(input.threadId);
     if (config.role !== "pm") return null;
-    const board = yield* getBoardSnapshot(input.threadId);
+    const board = yield* getBoardSnapshot(input.threadId, {
+      includeDelegatedTasks: serviceOptions?.listDelegatedTasks !== undefined && serviceOptions.localEnvironmentId !== undefined,
+    });
     const metaProject =
       input.metaProject === undefined
         ? yield* resolveMetaProject(config.metaProjectId)

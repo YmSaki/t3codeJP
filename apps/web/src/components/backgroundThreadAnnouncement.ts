@@ -55,12 +55,13 @@ export function resolveBackgroundThreadRunStatus(thread: {
     | "latestRunQuiet"
     | "latestRunStopRequested"
     | "pendingBackgroundTasks"
-  >;
+  > & Partial<Pick<SidebarThreadSummary["source"], "pendingRuntimeRequest">>;
 }): OrchestrationV2RunStatus | null {
   const status = thread.latestRun?.status ?? null;
   if (
     status === "completed" &&
-    (thread.source.latestRunStopRequested === true ||
+    (thread.source.pendingRuntimeRequest?.awaitingDelegator ||
+      thread.source.latestRunStopRequested === true ||
       thread.source.latestRunQuiet === true ||
       backgroundWorkHoldsCompletion(thread.pendingBackgroundTasks) ||
       monitorHoldsWakeCompletion(thread.source))

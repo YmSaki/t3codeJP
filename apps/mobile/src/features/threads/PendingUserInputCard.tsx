@@ -44,6 +44,7 @@ import {
   type PendingUserInputDraftAnswer,
 } from "@t3tools/client-runtime/state/pending-user-input";
 import type { PendingUserInput } from "@t3tools/client-runtime/work-log/thread-feed";
+import { DecisionDetails } from "./DelegatedDecision";
 import { deriveQuestionTextMaxHeight } from "./pendingUserInputLayout";
 
 export interface PendingUserInputCardProps {
@@ -294,6 +295,7 @@ export function PendingUserInputCard(props: PendingUserInputCardProps) {
             </T>
           </Text>
         ) : null}
+        <DecisionDetails details={props.pendingUserInput.escalation} />
         {props.pendingUserInput.questions.map((question, index) => {
           const draft = props.drafts[question.id];
           return (

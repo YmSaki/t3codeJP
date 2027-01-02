@@ -1717,6 +1717,14 @@ export function isQueuedProviderThreadPlaceholder(
   );
 }
 
+export const DelegatedQuestionEscalation = Schema.Struct({
+  reason: TrimmedNonEmptyString,
+  options: TrimmedNonEmptyString,
+  recommendation: TrimmedNonEmptyString,
+  reference: TrimmedNonEmptyString,
+});
+export type DelegatedQuestionEscalation = typeof DelegatedQuestionEscalation.Type;
+
 export const OrchestrationV2RuntimeRequestResponder = Schema.Union([
   Schema.Struct({ type: Schema.Literal("user") }),
   Schema.Struct({
@@ -1727,6 +1735,14 @@ export const OrchestrationV2RuntimeRequestResponder = Schema.Union([
 ]);
 export type OrchestrationV2RuntimeRequestResponder =
   typeof OrchestrationV2RuntimeRequestResponder.Type;
+
+export const DelegatedQuestionSummary = Schema.Struct({
+  question: Schema.String,
+  escalation: Schema.optional(Schema.NullOr(DelegatedQuestionEscalation)),
+  answeredBy: Schema.optional(OrchestrationV2RuntimeRequestResponder),
+  resumed: Schema.Boolean,
+});
+export type DelegatedQuestionSummary = typeof DelegatedQuestionSummary.Type;
 
 export const OrchestrationV2RuntimeRequest = Schema.Struct({
   id: RuntimeRequestId,
@@ -1754,6 +1770,8 @@ export const OrchestrationV2RuntimeRequest = Schema.Struct({
   answers: Schema.optional(ProviderUserInputAnswers),
   /** Delegated work waits on this answer even after its provider run ends; separate from delivery. */
   blocking: Schema.optional(Schema.Literal(true)),
+  /** Null means the parent did not decide. The original question remains open for the user. */
+  escalation: Schema.optional(Schema.NullOr(DelegatedQuestionEscalation)),
   /** Set by the server from the authenticated responder; absent on answers recorded before it. */
   answeredBy: Schema.optional(OrchestrationV2RuntimeRequestResponder),
 });
@@ -2918,7 +2936,9 @@ export const OrchestrationV2PendingRuntimeRequestSummary = Schema.Struct({
   createdAt: Schema.DateTimeUtc,
   /** False for async questions the run keeps working past. Absent from older servers. */
   blocking: Schema.optional(Schema.Boolean),
-  /** Secret and link cards: only the user can answer them, never a coordinating agent. */
+  /** The delegator is checking a blocking question. Keep the card open without alerting the user. */
+  awaitingDelegator: Schema.optionalKey(Schema.Boolean),
+  /** Only the user can answer secret and link cards and escalated questions. */
   userOnly: Schema.optional(Schema.Boolean),
 });
 export type OrchestrationV2PendingRuntimeRequestSummary =
@@ -4805,6 +4825,14 @@ const OrchestrationV2InternalCommand = Schema.Union([
     nodeId: NodeId,
     turnItemId: TurnItemId,
     questions: Schema.NonEmptyArray(OrchestrationV2UserInputQuestion),
+  }),
+  Schema.Struct({
+    type: Schema.Literal("runtime-request.escalate"),
+    commandId: CommandId,
+    threadId: ThreadId,
+    requestId: RuntimeRequestId,
+    responderThreadId: ThreadId,
+    escalation: Schema.NullOr(DelegatedQuestionEscalation),
   }),
   /** An agent answers a question. Internal so the responder is the authenticated caller. */
   Schema.Struct({

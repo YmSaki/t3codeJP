@@ -1046,6 +1046,7 @@ function commandThreadId(command: OrchestrationV2ServerCommand): ThreadId {
     case "queued-run.edit":
     case "runtime-request.respond":
     case "runtime-request.ask":
+    case "runtime-request.escalate":
     case "runtime-request.agent-respond":
     case "runtime-request.delivery.fail":
     case "thread.user-input.dismiss":
@@ -15135,7 +15136,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           commandId: command.commandId,
           threadId: command.threadId,
           messageId: MessageId.make(`async-answer:${command.requestId}`),
-          text: replies.join("\n\n"),
+          text: runtimeRequest.blocking && responder?.type === "agent" && responder.rationale
+            ? [...replies, responder.rationale].join("\n\n")
+            : replies.join("\n\n"),
           attachments: Object.values(command.attachmentsByQuestionId ?? {}).flat(),
           // An agent answers through MCP, so only its delegator's answer binds a follow-up.
           ...(responder?.type === "agent"
@@ -15303,7 +15306,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   )(function* (
     command: Extract<
       OrchestrationV2InternalCommand,
-      { readonly type: "runtime-request.agent-respond" }
+      { readonly type: "runtime-request.agent-respond" | "runtime-request.escalate" }
     >,
     events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
     effects: Ref.Ref<Array<PendingOrchestrationEffectV2>>,
@@ -15321,18 +15324,41 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     if (request?.kind !== "user_input") {
       return yield* reject(`Runtime request ${command.requestId} is not a question.`);
     }
-    if (request.blocking === true) {
-      const { lineage } = yield* projectionStore
+    if (request.escalation !== undefined)
+      return yield* reject("The user must decide this question.");
+    if (request.blocking === true || command.type === "runtime-request.escalate") {
+      const child = yield* projectionStore
         .getThread(command.threadId)
         .pipe(mapDispatchError(command));
       if (
-        lineage.relationshipToParent !== "subagent" ||
-        lineage.parentThreadId !== command.responderThreadId
+        child.lineage.relationshipToParent !== "subagent" ||
+        child.lineage.parentThreadId !== command.responderThreadId
       ) {
         return yield* reject(
           "Only the thread that delegated this task can answer its blocking question.",
         );
       }
+      if (command.type === "runtime-request.escalate") {
+        if (
+          request.status !== "pending" ||
+          request.blocking !== true ||
+          !(yield* hasOpenDelegatedTask(command, child))
+        )
+          return yield* reject("Only a pending delegated decision can be escalated.");
+        yield* emit(
+          events,
+          command,
+        )({
+          type: "runtime-request.updated",
+          threadId: command.threadId,
+          nodeId: request.nodeId,
+          occurredAt: yield* DateTime.now,
+          payload: { ...request, escalation: command.escalation },
+        });
+        return;
+      }
+      if (!command.rationale?.trim())
+        return yield* reject("Give the basis for your answer in rationale.");
     }
     yield* dispatchRuntimeRequestRespond(
       {
@@ -20988,6 +21014,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       case "runtime-request.ask":
         yield* dispatchRuntimeRequestAsk(command, events);
         break;
+      case "runtime-request.escalate":
       case "runtime-request.agent-respond":
         yield* dispatchRuntimeRequestAgentRespond(command, events, effects);
         break;
@@ -21970,6 +21997,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       );
     // Answering a message-mode question can also start a follow-up.
     return yield* command.type === "runtime-request.respond" ||
+    command.type === "runtime-request.escalate" ||
     command.type === "runtime-request.agent-respond"
       ? withSubagentParentLock(command.threadId, dispatch)
       : dispatch;

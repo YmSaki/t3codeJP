@@ -36,6 +36,7 @@ import { useEnvironmentQuery } from "../../state/query";
 import { readEnvironmentScope, useEnvironmentScope } from "../../state/session";
 import { threadEnvironment } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
+import { DelegatedDecision } from "./DelegatedDecision";
 import { PmThreadLinks } from "./PmReferences";
 import { PmWorkPlans } from "./PmWorkPlans";
 import { PendingApprovalCard } from "./PendingApprovalCard";
@@ -336,6 +337,7 @@ export function PmBoardSheet({
                         disabled={!canOpen || routeTo(worker.environmentId) === "unavailable"}
                         onPress={() => openThread(worker)}
                       />
+                      {canOpen && worker.environmentId !== environmentId ? <Text className="px-3 text-xs">{gt`Answer remote questions in the task thread. They bypass the PM.`}</Text> : null}
                       {canOpen ? (
                         <PmThreadLinks
                           environmentId={worker.environmentId}
@@ -372,6 +374,7 @@ export function PmBoardSheet({
                             )
                           }
                         />
+                        {canOpen && task.environmentId !== environmentId ? <Text className="px-3 text-xs">{gt`Answer remote questions in the task thread. They bypass the PM.`}</Text> : canOpen && task.question ? <DelegatedDecision question={task.question} /> : null}
                         {threadId !== null && canOpen ? (
                           <PmThreadLinks environmentId={task.environmentId} threadId={threadId} />
                         ) : null}

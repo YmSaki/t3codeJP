@@ -82,6 +82,7 @@ import {
   type OrchestrationV2ThreadForkSourcePoint,
   type OrchestrationV2Run,
   type OrchestrationV2RunAttempt,
+  type DelegatedQuestionSummary,
   type OrchestrationV2RuntimeRequest,
   type OrchestrationV2Subagent,
   type OrchestrationV2ThreadShellSnapshot,
@@ -351,7 +352,7 @@ export function isSnoozed(
   if ((thread.pendingGuestMessageCount ?? 0) > 0) return false;
   const snoozedAtMs = epochMillis(thread.snoozedAt);
   if (
-    thread.pendingRuntimeRequest !== null &&
+    thread.pendingRuntimeRequest !== null && !thread.pendingRuntimeRequest.awaitingDelegator &&
     (thread.pendingRuntimeRequest.kind !== "user_input" ||
       snoozedAtMs === null ||
       DateTime.toEpochMillis(thread.pendingRuntimeRequest.createdAt) > snoozedAtMs)
@@ -922,6 +923,7 @@ export interface OlderSettledThreadsListing {
 }
 
 export interface DirectAppOwnedTaskSummary {
+  readonly question?: DelegatedQuestionSummary;
   readonly id: NodeId;
   readonly status: OrchestrationV2Subagent["status"];
   readonly title: string | null;
@@ -2618,6 +2620,9 @@ function pendingRuntimeRequestSummary(
     kind: request.kind,
     createdAt: request.createdAt,
     blocking: request.responseCapability.type !== "message" || request.blocking === true,
+    ...(request.kind === "user_input" && request.blocking
+      ? request.escalation === undefined ? { awaitingDelegator: true } : { userOnly: true }
+      : {}),
   };
 }
 
@@ -10739,8 +10744,55 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         const counted = yield* sql<{ readonly count: number }>`SELECT COUNT(*) AS count
         FROM orchestration_v2_projection_subagents AS task
         WHERE task.thread_id = ${threadId} AND task.origin = 'app_owned' AND ${includeTarget}`;
+        const children = [...unfinished, ...finished].flatMap((row) =>
+          row.child_live === 1 && row.child_thread_id !== null && row.remote_environment_id === null
+            ? [row.child_thread_id]
+            : [],
+        );
+        const questions = new Map<string, DelegatedQuestionSummary>();
+        if (children.length > 0) {
+          const rows = yield* sql<{
+            task_id: string;
+            question: string;
+            payload_json: string;
+            resumed: number;
+          }>`
+            SELECT COALESCE(json_extract(asking.payload_json,'$.delegatedTaskId'),
+                            json_extract(child.payload_json,'$.forkedFrom.nodeId')) AS task_id,
+              (SELECT group_concat(json_extract(value,'$.question'), char(10))
+                 FROM json_each(item.payload_json,'$.questions')) AS question,
+              request.payload_json,
+              EXISTS (SELECT 1 FROM orchestration_v2_projection_runs continuation
+                WHERE continuation.thread_id = request.thread_id
+                AND json_extract(continuation.payload_json,'$.userMessageId') = 'async-answer:' || request.runtime_request_id
+                AND json_extract(continuation.payload_json,'$.startedAt') IS NOT NULL) AS resumed
+            FROM orchestration_v2_projection_runtime_requests request
+            JOIN orchestration_v2_projection_threads child ON child.thread_id = request.thread_id
+            JOIN orchestration_v2_projection_turn_items item ON item.thread_id = request.thread_id
+              AND item.node_id = request.node_id AND item.type = 'user_input_request'
+              AND json_extract(item.payload_json,'$.requestId') = request.runtime_request_id
+            JOIN orchestration_v2_projection_runs asking ON asking.run_id = item.run_id AND asking.thread_id = child.thread_id
+            WHERE request.thread_id IN ${sql.in(children)} AND request.kind = 'user_input'
+              AND (request.status = 'pending' OR json_type(request.payload_json,'$.answeredBy') = 'object')
+              AND json_extract(request.payload_json,'$.blocking') = 1
+            ORDER BY request.created_at DESC, request.rowid DESC
+          `;
+          for (const row of rows) {
+            if (!row.task_id || !row.question || questions.has(row.task_id)) continue;
+            const { answeredBy, escalation } = yield* decodeRuntimeRequestPayload(row.payload_json);
+            questions.set(row.task_id, {
+              question: row.question,
+              resumed: row.resumed === 1,
+              ...(answeredBy && { answeredBy }),
+              ...(escalation === undefined ? {} : { escalation }),
+            });
+          }
+        }
         return {
           tasks: [...unfinished, ...finished].map((row) => ({
+            ...(questions.has(row.subagent_id)
+              ? { question: questions.get(row.subagent_id)! }
+              : {}),
             id: NodeId.make(row.subagent_id),
             status: row.status,
             title: row.title,
