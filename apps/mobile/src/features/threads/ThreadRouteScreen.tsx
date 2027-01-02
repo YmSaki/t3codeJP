@@ -798,7 +798,7 @@ function ThreadRouteContent(
     userInputRequestId: requests.activePendingUserInput?.awaitingDelegator
       ? null
       : (requests.activePendingUserInput?.requestId ?? null),
-    shellRequestId: selectedThread?.source.pendingRuntimeRequest?.id ?? null,
+    shellRequestId: selectedThread?.source?.pendingRuntimeRequest?.id ?? null,
     shellPendingUserInput: selectedThread?.hasPendingUserInput === true,
     working: composer.activeWorkStartedAt !== null || composer.isCompacting,
     run: composer.selectedThreadAnnouncedRun,

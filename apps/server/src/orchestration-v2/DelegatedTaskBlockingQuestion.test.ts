@@ -490,6 +490,32 @@ it.layer(layerTest)("delegated task blocking questions", (it) => {
     );
   });
 
+  it.effect("keeps a blocking answer queued when Send now cannot confirm receipt", () =>
+    Effect.gen(function* () {
+      const seeded = yield* seedDelegatedTask("send-now");
+      const id = yield* ask(seeded, "send-now");
+      yield* answerFrom(seeded, id, "answer-now", "user");
+      const queued = (yield* readTask(seeded)).child.runs.find(
+        (r) => r.userMessageId === `async-answer:${id}`,
+      )!;
+      assert.equal(queued.status, "queued");
+      const engine = yield* Orchestrator.OrchestratorV2;
+      const error = yield* Effect.flip(
+        engine.dispatch({
+          type: "queued-message.promote-to-steer",
+          commandId: CommandId.make("send-answer-now"),
+          threadId: seeded.childThreadId,
+          queuedRunId: queued.id,
+          targetRunId: seeded.childRun.id,
+        }),
+      );
+      assert.include(String(error.cause), "receipt");
+      const after = (yield* readTask(seeded)).child.runs.find((r) => r.id === queued.id)!;
+      assert.equal(after.status, "queued");
+      assert.isUndefined(after.steerWhenReadyRunId);
+    }),
+  );
+
   it.effect("does not let the parent's answer authorize the next tool call", () =>
     Effect.gen(function* () {
       const seeded = yield* seedDelegatedTask("approval");
@@ -637,7 +663,22 @@ it.layer(layerTest)("delegated task blocking questions", (it) => {
             yield* (yield* EventSink.EventSinkV2).write({ events: [event] });
             yield* reactor.handle(event);
           });
-        yield* finish(parent);
+        if (status === "interrupted") {
+          const { storedEvents } = yield* Orchestrator.OrchestratorV2.use((engine) =>
+            engine.dispatch({
+              type: "run.interrupt",
+              commandId: CommandId.make("interrupt-wait"),
+              threadId,
+              runId: parent.id,
+            }),
+          );
+          const interrupted = (yield* read).runs.find((r) => r.id === parent.id)!;
+          assert.equal(interrupted.status, status);
+          assert.equal((yield* readTask(seeded)).task.completionDelivery?.state, "disposed");
+          for (const { event } of storedEvents) yield* reactor.handle(event);
+        } else {
+          yield* finish(parent);
+        }
         const wake = (yield* read).runs.find((r) => r.id !== parent.id);
         if (status === "interrupted") assert.isUndefined(wake);
         if (wake) yield* finish(wake);

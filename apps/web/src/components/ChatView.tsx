@@ -4446,7 +4446,7 @@ export default function ChatView(props: ChatViewProps) {
                     announcedUserInputRequestId(
                       activePendingUserInput,
                       activeThreadShell?.hasPendingUserInput
-                        ? (activeThreadShell.source.pendingRuntimeRequest?.id ?? null)
+                        ? (activeThreadShell.source?.pendingRuntimeRequest?.id ?? null)
                         : null,
                     )
                   }
@@ -4484,7 +4484,7 @@ export default function ChatView(props: ChatViewProps) {
                     activeActivityRun,
                     serverProjection?.runs ?? [],
                     activePendingUserInput?.awaitingDelegator ||
-                      activeThreadShell?.source.pendingRuntimeRequest?.awaitingDelegator,
+                      activeThreadShell?.source?.pendingRuntimeRequest?.awaitingDelegator,
                   )}
                   detailBehindShell={isDetailBehindShell(
                     activeLatestRun,

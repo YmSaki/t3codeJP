@@ -200,7 +200,11 @@ const make = Effect.gen(function* () {
     });
     const task = parent.subagents.find((candidate) => candidate.origin === "app_owned");
     if (task === undefined) return;
-    if (parent.thread.archivedAt !== null || parent.thread.deletedAt !== null) {
+    if (
+      parent.thread.archivedAt !== null ||
+      parent.thread.deletedAt !== null ||
+      (request.blocking && task.completionDelivery?.state === "disposed")
+    ) {
       if (request.blocking) yield* escalate(parentThreadId, child.id, request.id);
       return;
     }
@@ -301,7 +305,7 @@ const make = Effect.gen(function* () {
           if (
             task.origin !== "app_owned" ||
             (task.completionWake !== "settled_only" && task.completionWake !== "always") ||
-            task.completionDelivery?.state === "disposed" ||
+            (!stopped && task.completionDelivery?.state === "disposed") ||
             task.childThreadId === null
           ) {
             continue;

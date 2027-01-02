@@ -15660,6 +15660,28 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ? null
         : parsedGoalCommand;
     const target = projection.runs.find((run) => run.id === command.targetRunId);
+    // Send now must not bypass the receipt requirement, including when steering is parked.
+    if (queuedMessage.id.startsWith("async-answer:")) {
+      const requestId = RuntimeRequestId.make(queuedMessage.id.slice("async-answer:".length));
+      const question = yield* projectionStore
+        .getRuntimeRequest(command.threadId, requestId)
+        .pipe(mapDispatchError(command));
+      if (question?.blocking) {
+        const sessionId = projection.providerThreads.find(
+          (thread) => thread.id === target?.providerThreadId,
+        )?.providerSessionId;
+        const session = sessionId
+          ? yield* providerSessions.get(sessionId).pipe(mapDispatchError(command))
+          : Option.none();
+        if (Option.isNone(session) || !session.value.reportsSteerAcceptance) {
+          return yield* new OrchestratorDispatchError({
+            commandId: command.commandId,
+            commandType: command.type,
+            cause: "This turn cannot confirm receipt of the answer. It will stay queued.",
+          });
+        }
+      }
+    }
     const targetMessage = projection.messages.find(
       (message) => message.id === target?.userMessageId,
     );
