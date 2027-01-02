@@ -918,6 +918,55 @@ it.effect("requires task permission before attaching a prepared worktree to a th
   }),
 );
 
+it.effect("requires both permissions before preparing a PM reservation", () =>
+  Effect.gen(function* () {
+    const group = WsRpcGroup.omit(
+      ...[...WsRpcGroup.requests.keys()].filter(
+        (
+          tag,
+        ): tag is Exclude<
+          keyof typeof RPC_REQUIRED_SCOPES,
+          typeof WS_METHODS.pmPrepareReservation
+        > => tag !== WS_METHODS.pmPrepareReservation,
+      ),
+    );
+    const request = {
+      environmentId: EnvironmentId.make("here"),
+      pmThreadId: ThreadId.make("pm"),
+      planId: "plan",
+      wpId: "wp",
+      revision: 1,
+      expectedVersion: 1,
+      commandId: CommandId.make("prepare"),
+      projectId: ProjectId.make("project"),
+      baseCommit: "a".repeat(40),
+    };
+    let calls = 0;
+    for (const permissions of [
+      [AuthOrchestrationOperateScope],
+      [AuthSourceControlWriteScope],
+      [AuthOrchestrationOperateScope, AuthSourceControlWriteScope],
+    ] as const) {
+      const client = yield* RpcTest.makeClient(group).pipe(
+        Effect.provide(
+          Layer.mergeAll(
+            group.toLayerHandler(WS_METHODS.pmPrepareReservation, () =>
+              Effect.sync(() => {
+                calls++;
+                return { wpId: "wp", version: 1, target: null };
+              }),
+            ),
+            RpcAuthorization.layer(permissions),
+          ),
+        ),
+      );
+      const result = yield* Effect.result(client[WS_METHODS.pmPrepareReservation](request));
+      expect(result._tag).toBe(permissions.length === 2 ? "Success" : "Failure");
+      expect(calls).toBe(permissions.length === 2 ? 1 : 0);
+    }
+  }),
+);
+
 describe("thread context authorization", () => {
   const group = WsRpcGroup.omit(
     ...[...WsRpcGroup.requests.keys()].filter(

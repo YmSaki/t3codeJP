@@ -274,6 +274,7 @@ export const make = Effect.gen(function* () {
       threadSnooze: true,
       threadForceStop: true,
       pmWorkReservations: true,
+      pmPrepareReservation: true,
       pmWorkPlans: true,
       pmBoardDelegatedTasks: true,
       hostPressure: true,

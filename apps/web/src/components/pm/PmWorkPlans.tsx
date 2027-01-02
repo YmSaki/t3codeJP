@@ -165,6 +165,7 @@ export function PmWorkPlans({
                   key={plan.planId}
                   environmentId={environmentId}
                   plan={plan}
+                  canPrepare={available && capabilities.pmPrepareReservation === true}
                   onConflict={plans.refresh}
                 />
               ) : null}

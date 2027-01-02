@@ -149,6 +149,7 @@ export const ExecutionEnvironmentCapabilities = Schema.Struct({
   /** Serves `orchestration.forceStopThread`; hide Force stop where it is absent. */
   threadForceStop: Schema.optionalKey(Schema.Boolean),
   pmWorkReservations: Schema.optionalKey(Schema.Boolean),
+  pmPrepareReservation: Schema.optionalKey(Schema.Boolean),
   pmWorkPlans: Schema.optionalKey(Schema.Boolean),
   /** `pm.getBoard` lists direct delegated tasks and `pm.stopAllWorkers` honors `includeDelegatedTasks`. */
   pmBoardDelegatedTasks: Schema.optionalKey(Schema.Boolean),

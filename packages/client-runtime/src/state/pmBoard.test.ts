@@ -1,5 +1,6 @@
 import {
   AuthOrchestrationReadScope,
+  AuthSourceControlWriteScope,
   AuthOrchestrationOperateScope,
   type AuthSessionState,
 } from "@t3tools/contracts/auth";
@@ -316,6 +317,21 @@ describe("createPmBoardEnvironmentAtoms", () => {
       );
       expect(AsyncResult.isSuccess(resetExit)).toBe(true);
       expect(calls).toEqual(["stopAll", "killSwitch:false"]);
+      const preparePermission = atoms.prepareReservation.permissionAtom(envId);
+      expect(registry.get(preparePermission)).toBe(false);
+      registry.set(
+        sessionsAtom(envId),
+        AsyncResult.success({ ...grantedSession, permissions: [AuthSourceControlWriteScope] }),
+      );
+      expect(registry.get(preparePermission)).toBe(false);
+      registry.set(
+        sessionsAtom(envId),
+        AsyncResult.success({
+          ...grantedSession,
+          permissions: [AuthOrchestrationOperateScope, AuthSourceControlWriteScope],
+        }),
+      );
+      expect(registry.get(preparePermission)).toBe(true);
       const permission = atoms.saveWorkPlan.permissionAtom(envId);
       const reservePermission = atoms.changeReservation.permissionAtom(envId);
       expect(registry.get(reservePermission)).toBe(true);
@@ -326,6 +342,7 @@ describe("createPmBoardEnvironmentAtoms", () => {
       );
       expect(registry.get(permission)).toBe(false);
       expect(registry.get(reservePermission)).toBe(false);
+      expect(registry.get(preparePermission)).toBe(false);
       const reserve = yield* Effect.promise(() =>
         runAtomCommand(
           registry,

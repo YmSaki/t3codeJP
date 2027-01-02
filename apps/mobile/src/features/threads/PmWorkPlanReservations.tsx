@@ -45,6 +45,17 @@ export function PmWorkPlanReservations({
               {gt`Reserved parent`} · {target.parentThreadId}
             </Text>
             <Text className="text-xs text-muted-foreground">{target.branch}</Text>
+            {target.preparation ? (
+              <>
+                <Text className="text-xs text-muted-foreground">
+                  {target.preparation.baseCommit}
+                </Text>
+                <Text className="text-xs text-muted-foreground">
+                  {target.preparation.worktreePath ??
+                    gt`Preparation unconfirmed. This reservation is locked.`}
+                </Text>
+              </>
+            ) : null}
           </View>
         ) : null;
       })}

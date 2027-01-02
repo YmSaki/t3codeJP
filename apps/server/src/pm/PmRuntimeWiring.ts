@@ -39,6 +39,7 @@ import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { PM_BOARD_FINISHED_DELEGATION_LIMIT } from "./pmBoardDelegations.core.ts";
 import * as PmService from "./PmService.ts";
+import * as PmWorkPreparation from "./PmWorkPreparation.ts";
 import {
   adoptPmWorkerProjectDefault,
   decidePmWorkerModelSelection,
@@ -461,7 +462,7 @@ export const layer = Layer.unwrap(
       providerRegistry: yield* ProviderRegistry.ProviderRegistry,
       forwarding: yield* PeerForwarding.PeerForwarding,
     });
-    return PmService.makeLayer(options);
+    return PmService.makeLayer({ ...options, preparation: yield* PmWorkPreparation.make });
   }),
 );
 

@@ -1,0 +1,229 @@
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import * as NodeServices from "@effect/platform-node/NodeServices";
+import { expect, it } from "@effect/vitest";
+import { CommandId, EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
+import * as Layer from "effect/Layer";
+import * as Path from "effect/Path";
+import * as SqlClient from "effect/sql/SqlClient";
+import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
+import * as ServerConfig from "../config.ts";
+import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
+import * as ProviderAdapterRegistry from "../orchestration-v2/ProviderAdapterRegistry.ts";
+import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
+import * as SqlitePersistence from "../persistence/Sqlite.ts";
+import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
+import * as ProjectCloneTracker from "../project/ProjectCloneTracker.ts";
+import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
+import * as PmService from "./PmService.ts";
+import * as PmStore from "./PmStore.ts";
+import * as Preparation from "./PmWorkPreparation.ts";
+
+const db = SqlitePersistence.layerMemory;
+const fixture = Layer.mergeAll(
+  ProviderReplayHarness.layerWithRegistry(
+    { name: "pm-work-preparation" },
+    ProviderAdapterRegistry.layerFromAdapters([]),
+    { databaseLayer: db, runEffectWorker: false },
+  ),
+  PmStore.layer.pipe(Layer.provideMerge(db)),
+  GitVcsDriver.layer.pipe(
+    Layer.provideMerge(ServerConfig.layerTest(process.cwd(), { prefix: "pm-checkout-" })),
+  ),
+).pipe(Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)));
+
+it.live(
+  "creates a reserved empty parent at a pinned local commit once and freezes uncertain checkouts",
+  () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const sql = yield* SqlClient.SqlClient;
+      const engine = yield* Orchestrator.OrchestratorV2;
+      const git = yield* GitVcsDriver.GitVcsDriver;
+      const root = yield* fs.realPath(yield* fs.makeTempDirectoryScoped());
+      const run = (cwd: string, ...args: string[]) =>
+        git
+          .execute({
+            operation: "PmReservation.test",
+            cwd,
+            args: [
+              "-c",
+              "core.hooksPath=/dev/null",
+              "-c",
+              "commit.gpgSign=false",
+              "-c",
+              "user.name=Fixture",
+              "-c",
+              "user.email=test@example.invalid",
+              ...args,
+            ],
+          })
+          .pipe(Effect.map((r) => r.stdout.trim()));
+      yield* run(root, "init", "-b", "main");
+      yield* run(root, "commit", "--allow-empty", "-m", "base");
+      const baseCommit = yield* run(root, "rev-parse", "HEAD");
+      yield* run(root, "commit", "--allow-empty", "-m", "later");
+      const latest = yield* run(root, "rev-parse", "HEAD");
+      const environmentId = EnvironmentId.make("local");
+      const projectId = ProjectId.make("project");
+      const pmThreadId = ThreadId.make("pm");
+      const preparation = yield* Preparation.make.pipe(
+        Effect.provide(
+          Layer.mergeAll(
+            Layer.mock(ThreadManagement.ThreadManagementService)({
+              dispatch: engine.dispatch,
+              getThreadRecords: engine.getThreadRecords,
+              assertProviderInstanceEnabled: () => Effect.void,
+            }),
+            Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
+              namedProjectsRoot: root,
+              isScratchProject: () => Effect.succeed(false),
+            }),
+            Layer.mock(ProjectCloneTracker.ProjectCloneTracker)({
+              get: () => Effect.succeed(null),
+            }),
+          ),
+        ),
+      );
+      const pm = yield* PmService.make({ localEnvironmentId: environmentId, preparation });
+      yield* sql`INSERT INTO projection_projects (project_id,title,workspace_root,scripts_json,created_at,updated_at)
+      VALUES (${projectId},'Fixture',${root},'[]','2027-01-01T00:00:00Z','2027-01-01T00:00:00Z')`;
+      const create = {
+        type: "thread.create" as const,
+        threadId: pmThreadId,
+        commandId: CommandId.make("pm-create"),
+        projectId,
+        title: "PM",
+        modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "example" },
+        runtimeMode: "full-access" as const,
+        interactionMode: "default" as const,
+        branch: null,
+        worktreePath: null,
+        createdBy: "user" as const,
+        creationSource: "web" as const,
+      };
+      yield* engine.dispatch(create);
+      yield* pm.setThreadRole({ threadId: pmThreadId, role: "pm" });
+      const plan = yield* pm.saveWorkPlan({
+        pmThreadId,
+        commandId: CommandId.make("plan"),
+        title: "Plan",
+        planId: null,
+        expectedRevision: 0,
+        packages: ["A", "B", "C"].map((key) => ({
+          key,
+          wpId: null,
+          path: [],
+          title: key,
+          requirement: "Read",
+          specification: "List",
+          issues: [],
+          stage: "unstarted",
+          withdrawn: false,
+          waiting: null,
+          dependencies: [],
+        })),
+      });
+      const reserve = Effect.fn("test.reserve")(function* (index: number) {
+        const row = plan.packages[index]!;
+        const scope = {
+          environmentId,
+          pmThreadId,
+          planId: plan.planId,
+          wpId: row.wpId,
+          revision: 1,
+        };
+        const reservation = yield* pm.changeReservation({
+          ...scope,
+          commandId: CommandId.make("reserve-" + index),
+          expectedVersion: 0,
+          action: "reserve",
+        });
+        return {
+          target: reservation.target!,
+          input: {
+            ...scope,
+            expectedVersion: 1,
+            projectId,
+            baseCommit,
+            commandId: CommandId.make("prepare-" + index),
+          },
+        };
+      });
+      const { target, input } = yield* reserve(0);
+      yield* Effect.flip(
+        engine.dispatch({
+          ...create,
+          threadId: target.parentThreadId,
+          commandId: CommandId.make("ordinary"),
+        }),
+      );
+      yield* Effect.flip(
+        engine.dispatch({
+          ...create,
+          threadId: ThreadId.make("other"),
+          branch: target.branch,
+          commandId: CommandId.make("occupied"),
+        }),
+      );
+      for (const change of [
+        { projectId: ProjectId.make("other") },
+        { environmentId: EnvironmentId.make("peer") },
+        { revision: 2 },
+        { expectedVersion: 3 },
+      ]) {
+        yield* Effect.flip(pm.prepareReservation({ ...input, ...change }));
+      }
+      yield* pm.setKillSwitch({ scope: "thread", threadId: pmThreadId, active: true });
+      yield* Effect.flip(pm.prepareReservation(input));
+      yield* pm.setKillSwitch({ scope: "thread", threadId: pmThreadId, active: false });
+      const results = yield* Effect.all(
+        [pm.prepareReservation(input), pm.prepareReservation(input)],
+        { concurrency: "unbounded" },
+      );
+      const ready = yield* pm.prepareReservation(input);
+      expect(results).toContainEqual(ready);
+      const cwd = ready.target!.preparation!.worktreePath!;
+      expect(cwd).not.toBe(root);
+      expect(yield* run(cwd, "rev-parse", "HEAD")).toBe(baseCommit);
+      expect(yield* run(cwd, "branch", "--show-current")).toBe(target.branch);
+      expect(yield* run(root, "rev-parse", "HEAD")).toBe(latest);
+      const parent = yield* engine.getThreadRecords(target.parentThreadId, ["messages", "runs"]);
+      expect(parent.thread).toMatchObject({
+        projectId,
+        worktreePath: cwd,
+        branch: target.branch,
+        modelSelection: create.modelSelection,
+      });
+      expect(parent.messages).toHaveLength(0);
+      expect(parent.runs).toHaveLength(0);
+      yield* Effect.flip(pm.prepareReservation({ ...input, baseCommit: latest }));
+      yield* Effect.flip(
+        pm.prepareReservation({ ...input, commandId: CommandId.make("duplicate") }),
+      );
+      for (const index of [1, 2]) {
+        const other = yield* reserve(index);
+        const location = preparation.destination(other.target.branch);
+        if (index === 1) yield* fs.makeDirectory(location);
+        else yield* run(root, "branch", other.target.branch, latest);
+        yield* Effect.flip(pm.prepareReservation(other.input));
+        const retry = yield* pm.prepareReservation(other.input);
+        expect(retry.target?.preparation).toEqual({ baseCommit, worktreePath: null });
+        expect(yield* fs.exists(path.join(location, ".git"))).toBe(false);
+        expect(yield* engine.getThreadShell(other.target.parentThreadId)).toBeNull();
+        yield* Effect.flip(
+          pm.changeReservation({
+            ...other.input,
+            commandId: CommandId.make("release-" + index),
+            action: "release",
+          }),
+        );
+      }
+      expect(
+        (yield* run(root, "worktree", "list", "--porcelain")).match(/^worktree /gm),
+      ).toHaveLength(2);
+    }).pipe(Effect.provide(fixture), Effect.scoped),
+);

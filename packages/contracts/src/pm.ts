@@ -399,6 +399,17 @@ export const PmChangeReservation = Schema.Struct({
 });
 export type PmChangeReservation = typeof PmChangeReservation.Type;
 
+export const PmPrepareReservation = Schema.Struct({
+  ...PmReadReservations.fields,
+  commandId: CommandId,
+  wpId: planKey,
+  projectId: ProjectId,
+  revision: PositiveInt,
+  expectedVersion: PositiveInt,
+  baseCommit: Schema.String.check(Schema.isPattern(/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/u)),
+});
+export type PmPrepareReservation = typeof PmPrepareReservation.Type;
+
 export const PmWorkReservation = Schema.Struct({
   wpId: planKey,
   version: PositiveInt,
@@ -407,6 +418,12 @@ export const PmWorkReservation = Schema.Struct({
       parentThreadId: ThreadId,
       projectId: ProjectId,
       branch: planKey,
+      preparation: Schema.optionalKey(
+        Schema.Struct({
+          baseCommit: Schema.String,
+          worktreePath: Schema.NullOr(Schema.String),
+        }),
+      ),
     }),
   ),
 });

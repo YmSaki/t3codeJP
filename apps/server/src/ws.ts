@@ -3988,6 +3988,7 @@ const layerWsRpc = (
           [WS_METHODS.kanbanMoveCard]: (input) => kanbanService.moveCard(input),
           [WS_METHODS.pmReadReservations]: (input) => pmService.readReservations(input),
           [WS_METHODS.pmChangeReservation]: (input) => pmService.changeReservation(input),
+          [WS_METHODS.pmPrepareReservation]: (input) => pmService.prepareReservation(input),
           [WS_METHODS.pmListWorkPlans]: (input) => pmService.listWorkPlans(input.pmThreadId),
           [WS_METHODS.pmGetWorkPlan]: (input) => pmService.getWorkPlan(input),
           [WS_METHODS.pmSaveWorkPlan]: (input) => pmService.saveWorkPlan(input),
