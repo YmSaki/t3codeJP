@@ -7,6 +7,7 @@ import { NativeScrollEdgeEffectsContext } from "../../native/NativeScrollViewMar
 import { DraftThreadHeader } from "./DraftThreadHeader";
 import { useComposerAttachmentActions } from "../../state/use-composer-attachment-actions";
 import { useWorkspaceBackNavigation } from "../layout/workspace/useAndroidWorkspaceNavigation";
+import { AgentProfileDialog } from "./AgentProfileDialog";
 import { submittedThreadParams } from "./thread-route-state";
 import { ThreadScreenBinding, ThreadScreenFallback } from "./ThreadScreenHost";
 import { draftThreadShell } from "./draft-thread-shell";
@@ -1079,6 +1080,32 @@ export function NewTaskDraftScreen(props: {
 
   const draftControls = (viewportHeight: number) => (
     <View className="pb-1">
+      {selectedProject &&
+      flow.selectedModel &&
+      environmentConnected &&
+      !isComposerInteractionLocked &&
+      selectedEnvironmentServerConfig?.environment.capabilities.agentProfileLaunch === true ? (
+        <AgentProfileDialog
+          key={JSON.stringify([
+            selectedProject.environmentId,
+            selectedProject.id,
+            flow.runtimeMode,
+          ])}
+          environmentId={selectedProject.environmentId}
+          projectId={selectedProject.id}
+          projectRoot={selectedProject.workspaceRoot}
+          runtimeMode={flow.runtimeMode}
+          modelSelection={flow.selectedModel}
+          onCreated={(threadId) => {
+            promptInputRef.current?.blur();
+            navigation.dispatch(
+              CommonActions.setParams(
+                submittedThreadParams(String(selectedProject.environmentId), String(threadId)),
+              ),
+            );
+          }}
+        />
+      ) : null}
       {projectClone && projectClone.phase !== "done" && selectedProject ? (
         <View className="px-1 pb-2">
           <ProjectCloneBanner

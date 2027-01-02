@@ -379,6 +379,7 @@ import {
   useThreadCheckpointSummaries,
 } from "../state/entities";
 import { useEnvironmentShellHasSnapshot } from "../state/shell";
+import { AgentProfileDialog } from "./chat/AgentProfileDialog";
 import { ChatComposer, type ChatComposerHandle } from "./chat/ChatComposer";
 import {
   buildComposerPromptHistoryEntries,
@@ -4659,6 +4660,29 @@ export default function ChatView(props: ChatViewProps) {
                                       threadId={threadId}
                                     />
                                   ) : null
+                                }
+                              />
+                            ) : null}
+                            {composerMounted &&
+                            isLocalDraftThread &&
+                            activeProject &&
+                            activeThread &&
+                            activeProject.environmentId === environmentId &&
+                            serverConfig?.environment.capabilities.agentProfileLaunch === true ? (
+                              <AgentProfileDialog
+                                key={JSON.stringify([
+                                  environmentId,
+                                  activeProject.id,
+                                  activeThread.id,
+                                  runtimeMode,
+                                ])}
+                                environmentId={environmentId}
+                                projectId={activeProject.id}
+                                projectRoot={activeProject.workspaceRoot}
+                                runtimeMode={runtimeMode}
+                                readModel={() =>
+                                  composerRef.current?.getSendContext().selectedModelSelection ??
+                                  activeThread.modelSelection
                                 }
                               />
                             ) : null}

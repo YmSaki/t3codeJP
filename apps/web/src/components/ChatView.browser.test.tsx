@@ -221,6 +221,80 @@ function hostClockAhead(aheadMs: number): Disposable {
   };
 }
 
+it("requires review before starting a profiled thread and retries the same launch without sending the draft", async () => {
+  const target = threadWithHistory("profile-target", 1);
+  using _environment = installFakeEnvironment([target], { agentProfileLaunch: true });
+  const draftId = DraftId.make("profile-draft");
+  useComposerDraftStore
+    .getState()
+    .setProjectDraftThreadId(scopeProjectRef(ENVIRONMENT_ID, PROJECT_ID), draftId, {
+      threadId: ThreadId.make("profile-original"),
+      envMode: "local",
+    });
+  const reference = { name: "reviewer", scope: "project" };
+  const preview = {
+    environmentId: ENVIRONMENT_ID,
+    projectId: PROJECT_ID,
+    revision: "a1",
+    profile: {
+      ...reference,
+      version: 1,
+      instructions: "Review tests before style.",
+      driverKind: "codex",
+      modelSelection: {
+        instanceId: "codex",
+        model: "gpt-5.4",
+        options: [{ id: "effort", value: "high" }],
+      },
+    },
+  };
+  using _list = answerRpc(ORCHESTRATION_V2_WS_METHODS.listAgentProfiles, () =>
+    Effect.succeed([{ ...reference, scope: "user" }, reference]),
+  );
+  using _preview = answerRpc(ORCHESTRATION_V2_WS_METHODS.previewAgentProfile, () =>
+    Effect.succeed(preview),
+  );
+  const launches: unknown[] = [];
+  using _launch = answerRpc(ORCHESTRATION_V2_WS_METHODS.launchProfileThread, (input) => {
+    launches.push(input);
+    return launches.length === 1
+      ? Effect.fail(new LaunchRefused())
+      : Effect.succeed({ threadId: target.id });
+  });
+  await using app = await openApp(`/draft/${draftId}`);
+  const editor = page.getByTestId("composer-editor");
+  await expect.element(editor).toBeVisible();
+  await userEvent.click(editor);
+  await insertText("Keep this as a draft");
+  const choose = async () => {
+    await userEvent.click(page.getByRole("button", { name: "New thread from profile" }));
+    await userEvent.click(page.getByRole("button", { name: "reviewer · Project" }));
+    await expect.element(page.getByText(preview.profile.instructions)).toBeVisible();
+    await expect.element(page.getByText(/gpt-5\.4/).last()).toBeVisible();
+  };
+  await choose();
+  await userEvent.click(page.getByRole("button", { name: "Cancel", exact: true }));
+  await expect.element(editor).toHaveTextContent("Keep this as a draft");
+  expect(launches).toHaveLength(0);
+  await choose();
+  const confirm = page.getByRole("button", { name: "Confirm and create thread" });
+  await userEvent.click(confirm);
+  await expect.element(page.getByText(/Could not confirm the launch/)).toBeVisible();
+  await userEvent.click(confirm);
+  await vi.waitFor(() =>
+    expect(app.router.state.location.pathname).toBe(`/${ENVIRONMENT_ID}/${target.id}`),
+  );
+  expect(launches).toHaveLength(2);
+  expect(launches[0]).toEqual(launches[1]);
+  expect(launches[0]).toMatchObject({
+    confirmedProfile: preview,
+    modelSelection: preview.profile.modelSelection,
+  });
+  expect(launches[0]).not.toHaveProperty("initialMessage");
+  await app.router.navigate({ to: `/draft/${draftId}` });
+  await expect.element(editor).toHaveTextContent("Keep this as a draft");
+});
+
 it("a first New worktree send reaches launch while Git status is pending", async () => {
   using _environment = installFakeEnvironment([]);
   using _refs = answerRpc(WS_METHODS.vcsListRefs, () =>

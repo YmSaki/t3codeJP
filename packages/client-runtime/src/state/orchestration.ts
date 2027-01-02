@@ -1,6 +1,10 @@
+import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import type { AgentProfilePreview, ScopedAgentProfile } from "@t3tools/contracts/agentProfile";
+import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
 import { msg } from "gt-i18n";
 import { translatableMessage } from "../errors/translatable.ts";
-import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { CommandId, EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { OrchestrationGetTurnDiffResult } from "@t3tools/contracts/checkpointDiff";
 import {
   ORCHESTRATION_V2_WS_METHODS,
@@ -26,6 +30,7 @@ import {
 } from "./commandOutput.ts";
 
 import {
+  runAtomCommand,
   createEnvironmentQueryAtomFamily,
   createEnvironmentRpcCommand,
   createEnvironmentRpcQueryAtomFamily,
@@ -109,6 +114,115 @@ const lookUpThreads = Effect.fn("orchestration.lookUpThreads")(function* (input:
     threadLinkResolver,
   );
 });
+
+interface ProfileDialogState {
+  readonly phase: "closed" | "loading" | "ready" | "starting";
+  readonly profiles: ReadonlyArray<ScopedAgentProfile>;
+  readonly selected?: { readonly preview: AgentProfilePreview; readonly commandId: CommandId };
+  readonly problem?: "list" | "preview" | "launch";
+}
+
+type ProfileCommands = Pick<
+  ReturnType<typeof createOrchestrationEnvironmentAtoms>,
+  "listAgentProfiles" | "previewAgentProfile" | "launchProfileThread"
+>;
+
+export function createProfileDialog(
+  registry: AtomRegistry.AtomRegistry,
+  commands: ProfileCommands,
+  target: {
+    readonly environmentId: EnvironmentId;
+    readonly projectId: ProjectId;
+    readonly runtimeMode: RuntimeMode;
+    readonly creationSource: "web" | "mobile";
+  },
+) {
+  const { environmentId, projectId, runtimeMode, creationSource } = target;
+  const initial: ProfileDialogState = { phase: "closed", profiles: [] };
+  const state = Atom.make<ProfileDialogState>(initial);
+  const set = (next: ProfileDialogState) => registry.set(state, next);
+  const get = () => registry.get(state);
+  const close = () => {
+    if (get().phase !== "starting") set(initial);
+  };
+  const open = async () => {
+    if (get().phase !== "closed") return;
+    const pending = { phase: "loading", profiles: [] } as const;
+    set(pending);
+    const result = await runAtomCommand(
+      registry,
+      commands.listAgentProfiles,
+      { environmentId, input: { projectId } },
+      { reportFailure: false },
+    );
+    if (get() !== pending) return;
+    set(
+      result._tag === "Failure"
+        ? { phase: "ready", profiles: [], problem: "list" }
+        : { phase: "ready", profiles: result.value },
+    );
+  };
+  const select = async (
+    reference: ScopedAgentProfile,
+    modelSelection: ModelSelection,
+    commandId: CommandId,
+  ) => {
+    const current = get();
+    if (current.phase !== "ready" || !current.profiles.includes(reference)) return;
+    const pending = { phase: "loading", profiles: current.profiles } as const;
+    set(pending);
+    const result = await runAtomCommand(
+      registry,
+      commands.previewAgentProfile,
+      {
+        environmentId,
+        input: { commandId, runtimeMode, creationSource, projectId, reference, modelSelection },
+      },
+      { reportFailure: false },
+    );
+    if (get() !== pending) return;
+    if (
+      result._tag === "Failure" ||
+      result.value.environmentId !== environmentId ||
+      result.value.projectId !== projectId ||
+      result.value.profile.scope !== reference.scope ||
+      result.value.profile.name !== reference.name
+    ) {
+      set({ phase: "ready", profiles: current.profiles, problem: "preview" });
+      return;
+    }
+    set({ phase: "ready", profiles: [], selected: { preview: result.value, commandId } });
+  };
+  const start = async () => {
+    const current = get();
+    if (current.phase !== "ready" || !current.selected) return;
+    const { preview, commandId } = current.selected;
+    set({ phase: "starting", profiles: [], selected: current.selected });
+    const result = await runAtomCommand(
+      registry,
+      commands.launchProfileThread,
+      {
+        environmentId,
+        input: {
+          commandId,
+          creationSource,
+          projectId,
+          runtimeMode,
+          modelSelection: preview.profile.modelSelection,
+          confirmedProfile: preview,
+        },
+      },
+      { reportFailure: false },
+    );
+    if (result._tag === "Failure") {
+      set({ ...current, problem: "launch" });
+      return;
+    }
+    set(initial);
+    return result.value.threadId;
+  };
+  return { state, close, open, select, start };
+}
 
 export function createOrchestrationEnvironmentAtoms<R, E>(
   runtime: Atom.AtomRuntime<EnvironmentRegistry | HttpClient.HttpClient | R, E>,
@@ -255,6 +369,18 @@ export function createOrchestrationEnvironmentAtoms<R, E>(
       tag: ORCHESTRATION_V2_WS_METHODS.getNativeChildWork,
       staleTimeMs: 0,
       idleTtlMs: 0,
+    }),
+    listAgentProfiles: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:orchestration:list-agent-profiles",
+      tag: ORCHESTRATION_V2_WS_METHODS.listAgentProfiles,
+    }),
+    previewAgentProfile: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:orchestration:preview-agent-profile",
+      tag: ORCHESTRATION_V2_WS_METHODS.previewAgentProfile,
+    }),
+    launchProfileThread: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:orchestration:launch-profile-thread",
+      tag: ORCHESTRATION_V2_WS_METHODS.launchProfileThread,
     }),
     stopWorkflow: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:orchestration:stop-workflow",

@@ -5008,6 +5008,13 @@
   "bd43ef78050fc7b2": [["hours"], "h ", ["minutes"], "m"],
   "d982aa7a55f924d6": [["minutes"], "m"],
   "288031dec53431e0": [["hours"], "h"],
+  "0c511e37298121a2": "Nie udało się wczytać profili. Sprawdź połączenie i uprawnienia.",
+  "6bcf28883f3c9882": "Profil niedostępny. Sprawdź plik i wybierz obsługiwany model Codex.",
+  "ee293c98edf36b68": "Nie udało się potwierdzić uruchomienia. Przed ponowieniem sprawdź wątki lub ponownie przejrzyj profil.",
+  "6d9e35f578d63286": "Użytkownik",
+  "cdb51717a15b4ca5": "Nowy wątek z profilu",
+  "001fc7663e99fdbb": "Sprawdź profil agenta",
+  "83de5b6044c45898": "Powstanie osobny pusty wątek. Szkic pozostanie tutaj.",
   "f1a84eb2e1519fa6": [
     ["count", "plural", { "few": ["… ", ["hidden"], " znaki w środku nie są wyświetlane."], "many": ["… ", ["hidden"], " znaków w środku nie jest wyświetlanych."], "one": ["… ", ["hidden"], " znak w środku nie jest wyświetlany."], "other": ["… ", ["hidden"], " znaków w środku nie jest wyświetlanych."] }],
     " Tekst kończy się na:"
@@ -12712,6 +12719,9 @@
   "745975a3581da25c": "Czyszczenie transkrypcji",
   "5d9225bd1bc83965": "Domyślnie wyłączone. Wysyła transkrypcję i pobliski tekst szkicu, nigdy audio, do modelu czyszczenia.",
   "0e41d5b23fff4d46": "Instrukcje",
+  "0a7e64d0c863aff2": "Wątek zachowa te instrukcje i model. Reguły projektu i PM oraz uprawnienia nadal obowiązują.",
+  "3c44571118d0dd20": "Brak poprawnych profili. Dodaj plik Markdown w agents/ w katalogu domowym T3 lub w .t3codejp/agents/ w tym projekcie.",
+  "b30fa075513488e8": "Potwierdź i utwórz wątek",
   "ce53e96e7b145637": "Twoje własne instrukcje czyszczenia.",
   "0c21176a74dca79a": "Poprawia interpunkcję, liczby, listy i mówione poprawki.",
   "4ce02140c8e4c830": "Instrukcje czyszczenia",
