@@ -396,6 +396,7 @@ it.layer(layerTest)("delegated task blocking questions", (it) => {
         const requestId = yield* ask(seeded, "decision");
         yield* endChildRun(seeded.childThreadId, seeded.childRun, "completed");
         const engine = yield* Orchestrator.OrchestratorV2;
+        yield* reactToRequest(seeded, requestId);
         const target = { threadId: seeded.childThreadId, requestId };
         const missing = yield* Effect.exit(
           engine.dispatch({
@@ -437,6 +438,14 @@ it.layer(layerTest)("delegated task blocking questions", (it) => {
         assert.isTrue(
           (yield* store.getThreadShell(seeded.childThreadId))?.pendingRuntimeRequest?.userOnly,
         );
+        yield* reactToRequest(seeded, requestId);
+        assert.isFalse(
+          (yield* store.getThreadRecords(seeded.parentThreadId, ["runs"])).runs.some(
+            (r) =>
+              r.status === "queued" &&
+              r.userMessageId?.startsWith("message:delegated-task-question:"),
+          ),
+        );
         const held = yield* readTask(seeded);
         assert.equal(held.workState, "waiting_for_decision");
         assert.deepEqual(
@@ -475,6 +484,34 @@ it.layer(layerTest)("delegated task blocking questions", (it) => {
       const now = yield* DateTime.now;
       const requestId = RuntimeRequestId.make("permission-after-specification");
       const common = { threadId: seeded.childThreadId, runId: next.id, occurredAt: now };
+      const projection = yield* ProjectionStore.ProjectionStoreV2;
+      const answer = child.messages.find((m) => m.id === next.userMessageId)!;
+      const readBoard = projection.listDirectAppOwnedTasks(seeded.parentThreadId, {
+        finishedLimit: 10,
+      });
+      assert.isFalse((yield* readBoard).tasks[0]?.question?.resumed);
+      yield* sink.write({
+        events: [
+          {
+            ...common,
+            type: "message.updated",
+            id: EventId.make("answer-steered"),
+            runId: seeded.childRun.id,
+            payload: { ...answer, runId: seeded.childRun.id },
+          },
+        ],
+      });
+      assert.isTrue((yield* readBoard).tasks[0]?.question?.resumed);
+      yield* sink.write({
+        events: [
+          {
+            ...common,
+            type: "message.updated",
+            id: EventId.make("answer-requeued"),
+            payload: answer,
+          },
+        ],
+      });
       yield* sink.write({
         events: [
           {
@@ -547,6 +584,49 @@ it.layer(layerTest)("delegated task blocking questions", (it) => {
     }),
   );
 
+  it.effect.each(["event", "restart"] as const)(
+    "finds a question steered into a running parent via %s",
+    (via) =>
+      Effect.gen(function* () {
+        const seeded = yield* seedDelegatedTask("steered-" + via);
+        const id = yield* ask(seeded, "steered-" + via);
+        yield* reactToRequest(seeded, id);
+        const projections = yield* ProjectionStore.ProjectionStoreV2;
+        const threadId = seeded.parentThreadId;
+        const parent = yield* projections.getThreadRecords(threadId, ["runs", "messages"]);
+        const message = parent.messages.find((m) =>
+          m.id.startsWith("message:delegated-task-question:"),
+        )!;
+        const run = parent.runs.find((r) => r.userMessageId !== message.id)!;
+        const occurredAt = yield* DateTime.now;
+        const event = {
+          id: EventId.make("finished-" + via),
+          type: "run.updated" as const,
+          threadId,
+          runId: run.id,
+          occurredAt,
+          payload: { ...run, status: "completed" as const, completedAt: occurredAt },
+        };
+        yield* (yield* EventSink.EventSinkV2).write({
+          events: [
+            {
+              id: EventId.make("steer-" + via),
+              type: "message.updated",
+              threadId,
+              runId: run.id,
+              occurredAt,
+              payload: { ...message, runId: run.id },
+            },
+            event,
+          ],
+        });
+        if (via === "event")
+          yield* (yield* DelegatedTaskQuestionReactor.DelegatedTaskQuestionReactor).handle(event);
+        else yield* reactToRequest(seeded, id);
+        assert.isNull((yield* projections.getRuntimeRequest(seeded.childThreadId, id))?.escalation);
+      }),
+  );
+
   it.effect("recovers a missed wake cancellation without waking the parent again", () =>
     Effect.gen(function* () {
       const seeded = yield* seedDelegatedTask("lost-cancel");
@@ -577,62 +657,83 @@ it.layer(layerTest)("delegated task blocking questions", (it) => {
     }),
   );
 
-  it.effect("continues a follow-up task with its delegator's answer", () =>
-    Effect.gen(function* () {
-      const orchestrator = yield* Orchestrator.OrchestratorV2;
-      const eventSink = yield* EventSink.EventSinkV2;
-      const seeded = yield* seedDelegatedTask("followup");
-      yield* endChildRun(seeded.childThreadId, seeded.childRun, "completed");
-      yield* orchestrator.dispatch({
-        type: "message.dispatch",
-        commandId: CommandId.make("followup-message"),
-        threadId: seeded.childThreadId,
-        messageId: MessageId.make("message:followup"),
-        text: "Also plan the client caches",
-        attachments: [],
-        dispatchMode: { type: "start_immediately" },
-        createdBy: "user",
-        creationSource: "web",
-      });
-      const queued = (yield* readTask(seeded)).child.runs.find(
-        (run) => run.userMessageId === "message:followup",
-      )!;
-      const now = yield* DateTime.now;
-      const followUpRun = { ...queued, status: "running" as const, startedAt: now };
-      yield* eventSink.write({
-        commandId: CommandId.make("command:runtime-reconcile:followup-running"),
-        events: [
-          {
-            id: EventId.make("event:followup-running"),
-            type: "run.updated",
-            threadId: seeded.childThreadId,
-            runId: queued.id,
-            occurredAt: now,
-            payload: followUpRun,
-          },
-        ],
-      });
-      const requestId = yield* ask(seeded, "followup", followUpRun);
-      yield* endChildRun(seeded.childThreadId, followUpRun, "completed");
-      const followUpOf = Effect.map(readTask(seeded), ({ tasks }) =>
-        tasks.find((task) => task.id === queued.delegatedTaskId),
-      );
-      assert.deepEqual(
-        [(yield* followUpOf)?.status, (yield* followUpOf)?.result],
-        ["waiting", null],
-      );
+  it.effect.each(["user", "agent"] as const)(
+    "routes a follow-up from %s to its decision owner",
+    (author) =>
+      Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const eventSink = yield* EventSink.EventSinkV2;
+        const seeded = yield* seedDelegatedTask("followup-" + author);
+        yield* endChildRun(seeded.childThreadId, seeded.childRun, "completed");
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          commandId: CommandId.make("followup-message-" + author),
+          threadId: seeded.childThreadId,
+          messageId: MessageId.make("message:followup-" + author),
+          text: "Also plan the client caches",
+          attachments: [],
+          dispatchMode: { type: "start_immediately" },
+          ...(author === "user"
+            ? { createdBy: "user" as const, creationSource: "web" as const }
+            : {
+                createdBy: "agent" as const,
+                creationSource: "mcp" as const,
+                senderThreadId: ThreadId.make("other-agent"),
+              }),
+        });
+        const queued = (yield* readTask(seeded)).child.runs.find(
+          (run) => run.userMessageId === "message:followup-" + author,
+        )!;
+        const now = yield* DateTime.now;
+        const followUpRun = { ...queued, status: "running" as const, startedAt: now };
+        yield* eventSink.write({
+          commandId: CommandId.make("command:runtime-reconcile:followup-running-" + author),
+          events: [
+            {
+              id: EventId.make("event:followup-running-" + author),
+              type: "run.updated",
+              threadId: seeded.childThreadId,
+              runId: queued.id,
+              occurredAt: now,
+              payload: followUpRun,
+            },
+          ],
+        });
+        const requestId = yield* ask(seeded, "followup-" + author, followUpRun);
+        yield* endChildRun(seeded.childThreadId, followUpRun, "completed");
+        const followUpOf = Effect.map(readTask(seeded), ({ tasks }) =>
+          tasks.find((task) => task.id === queued.delegatedTaskId),
+        );
+        assert.deepEqual(
+          [(yield* followUpOf)?.status, (yield* followUpOf)?.result],
+          ["waiting", null],
+        );
 
-      yield* answerFrom(seeded, requestId, "followup", "parent");
-      const continuation = (yield* readTask(seeded)).child.runs.find(
-        (run) => run.userMessageId === `async-answer:${requestId}`,
-      )!;
-      assert.equal(continuation.delegatedTaskId, queued.delegatedTaskId);
-      yield* orchestrator.recoverDelegatedTask(seeded.childThreadId);
-      assert.equal((yield* followUpOf)?.status, "running");
-      yield* endChildRun(seeded.childThreadId, { ...continuation, status: "running" }, "completed");
-      const finished = yield* readTask(seeded);
-      assert.deepEqual([finished.tasks.length, (yield* followUpOf)?.status], [2, "completed"]);
-    }),
+        yield* reactToRequest(seeded, requestId);
+        const pending = (yield* readTask(seeded)).child.runtimeRequests.find(
+          (r) => r.id === requestId,
+        );
+        assert.strictEqual(pending?.escalation, author === "user" ? undefined : null);
+        yield* answerFrom(
+          seeded,
+          requestId,
+          "followup-" + author,
+          author === "user" ? "parent" : "user",
+        );
+        const continuation = (yield* readTask(seeded)).child.runs.find(
+          (run) => run.userMessageId === `async-answer:${requestId}`,
+        )!;
+        assert.equal(continuation.delegatedTaskId, queued.delegatedTaskId);
+        yield* orchestrator.recoverDelegatedTask(seeded.childThreadId);
+        assert.equal((yield* followUpOf)?.status, "running");
+        yield* endChildRun(
+          seeded.childThreadId,
+          { ...continuation, status: "running" },
+          "completed",
+        );
+        const finished = yield* readTask(seeded);
+        assert.deepEqual([finished.tasks.length, (yield* followUpOf)?.status], [2, "completed"]);
+      }),
   );
 
   it.effect("ends the wait on dismiss without resuming the child", () =>

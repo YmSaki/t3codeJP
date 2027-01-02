@@ -694,6 +694,7 @@ export interface ProjectionRecordFilter {
   readonly monitorNotificationsOnly?: boolean;
   /** User messages that are monitor notifications or delegated-completion wakes, through their partial index. */
   readonly delegatedTaskMessagesOnly?: true;
+  readonly delegatedQuestionsOnly?: true;
   readonly delegatedDeliveriesOnly?: true;
   readonly mailboxDelivery?: { readonly messageId: MessageId; readonly parentRunId: RunId };
   readonly fullHandoffOmittingItemId?: TurnItemId;
@@ -2711,6 +2712,8 @@ export function threadShellFromProjection(
       .toSorted(
         (left, right) =>
           Number(left.kind === "user_input") - Number(right.kind === "user_input") ||
+          Number(left.blocking === true && left.escalation === undefined) -
+            Number(right.blocking === true && right.escalation === undefined) ||
           DateTime.toEpochMillis(right.createdAt) - DateTime.toEpochMillis(left.createdAt),
       )[0] ?? null,
   );
@@ -2753,6 +2756,7 @@ export function threadShellFromProjection(
     if (
       waitingCard !== null &&
       (pendingRuntimeRequest === null ||
+        pendingRuntimeRequest.awaitingDelegator ||
         DateTime.toEpochMillis(waitingCard.createdAt) >=
           DateTime.toEpochMillis(pendingRuntimeRequest.createdAt))
     ) {
@@ -7150,6 +7154,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                   ${filter?.messageIds === undefined ? sql`` : sql`AND message_id IN (SELECT value FROM json_each(${encodeIdList(filter.messageIds)}))`}
                   ${filter?.messageRoles === undefined ? sql`` : sql`AND role IN (SELECT value FROM json_each(${encodeIdList(filter.messageRoles)}))`}
                   ${filter?.monitorNotificationsOnly === true ? sql`AND json_extract(payload_json, '$.notification.source.kind') = 'monitor'` : sql``}
+                  ${filter?.delegatedQuestionsOnly ? sql`AND message_id GLOB 'message:delegated-task-question:*'` : sql``}
                   ${filter?.delegatedTaskMessagesOnly === true ? sql`AND ${sql.literal(DELEGATED_TASK_MESSAGE_CONDITION)}` : sql``}
                   ${filter?.messageRunIds === undefined ? sql`` : sql`AND run_id IN (SELECT value FROM json_each(${encodeIdList(filter.messageRunIds)}))`}
                 ${
@@ -10765,9 +10770,11 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               (SELECT group_concat(json_extract(value,'$.question'), char(10))
                  FROM json_each(item.payload_json,'$.questions')) AS question,
               request.payload_json,
-              EXISTS (SELECT 1 FROM orchestration_v2_projection_runs continuation
-                WHERE continuation.thread_id = request.thread_id
-                AND json_extract(continuation.payload_json,'$.userMessageId') = 'async-answer:' || request.runtime_request_id
+              EXISTS (SELECT 1 FROM orchestration_v2_projection_messages reply
+                JOIN orchestration_v2_projection_runs continuation ON continuation.run_id = reply.run_id
+                AND continuation.thread_id = reply.thread_id
+                WHERE reply.thread_id = request.thread_id
+                AND reply.message_id = 'async-answer:' || request.runtime_request_id
                 AND json_extract(continuation.payload_json,'$.startedAt') IS NOT NULL) AS resumed
             FROM orchestration_v2_projection_runtime_requests request
             JOIN orchestration_v2_projection_threads child ON child.thread_id = request.thread_id
@@ -13915,6 +13922,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 WHERE request.thread_id = t.thread_id
                   AND request.status = 'pending'
                 ORDER BY (request.kind = 'user_input') ASC,
+                  (json_extract(request.payload_json,'$.blocking') IS 1 AND json_type(request.payload_json,'$.escalation') IS NULL) ASC,
                   request.created_at DESC, request.runtime_request_id DESC
                 LIMIT 1
               ) AS pending_request_payload_json,
@@ -14685,6 +14693,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           if (
             waitingCard !== null &&
             (pendingRuntimeRequest === null ||
+              pendingRuntimeRequest.awaitingDelegator ||
               DateTime.toEpochMillis(waitingCard.createdAt) >=
                 DateTime.toEpochMillis(pendingRuntimeRequest.createdAt))
           ) {

@@ -3276,6 +3276,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       (request) =>
         request.kind === "user_input" &&
         request.status === "pending" &&
+        request.escalation === undefined &&
         messageId === `message:delegated-task-question:${threadId}:${request.id}`,
     );
   });

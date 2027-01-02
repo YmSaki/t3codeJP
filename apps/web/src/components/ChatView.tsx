@@ -4433,14 +4433,18 @@ export default function ChatView(props: ChatViewProps) {
                   awaitingUser={
                     activePendingApproval !== null
                       ? "approval"
-                      : activePendingUserInput !== null ||
+                      : (activePendingUserInput !== null &&
+                            !activePendingUserInput.awaitingDelegator) ||
                           // A secret request has no runtime request; the shell carries it.
                           activeThreadShell?.hasPendingUserInput === true
                         ? "input"
                         : null
                   }
                   awaitingRequestId={
-                    activePendingApproval?.requestId ?? activePendingUserInput?.requestId ?? null
+                    activePendingApproval?.requestId ??
+                    (activePendingUserInput?.awaitingDelegator
+                      ? null
+                      : (activePendingUserInput?.requestId ?? null))
                   }
                   activeTurnStartedAt={activeWorkStartedAt}
                   providerStartingLabel={

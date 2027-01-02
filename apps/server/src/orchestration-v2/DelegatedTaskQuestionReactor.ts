@@ -178,6 +178,10 @@ const make = Effect.gen(function* () {
       yield* cancelQueuedWakes(parentThreadId, [requestId]);
       return;
     }
+    if (request.escalation !== undefined) {
+      yield* cancelQueuedWakes(parentThreadId, [requestId]);
+      return;
+    }
     const {
       runs: [askingRun],
     } = yield* projections.getThreadRecords(child.id, ["runs"], {
@@ -195,7 +199,7 @@ const make = Effect.gen(function* () {
       runStatuses: ["preparing", "starting", "running"],
     });
     const task = parent.subagents.find((candidate) => candidate.origin === "app_owned");
-    if (task === undefined || request.escalation !== undefined) return;
+    if (task === undefined) return;
     if (parent.thread.archivedAt !== null || parent.thread.deletedAt !== null) {
       if (request.blocking) yield* escalate(parentThreadId, child.id, request.id);
       return;
@@ -209,7 +213,10 @@ const make = Effect.gen(function* () {
         messageRoles: ["user"],
         messageRunIds: delegatedTaskRuns(controls, task.id).map(({ id }) => id),
       });
-      if (!parentJoinedFollowup(messages, parentThreadId)) return;
+      if (!parentJoinedFollowup(messages, parentThreadId)) {
+        if (request.blocking) yield* escalate(parentThreadId, child.id, request.id);
+        return;
+      }
     }
     // A blocking delegate_task wait delivers the question itself.
     if (
@@ -237,7 +244,7 @@ const make = Effect.gen(function* () {
           runIds: [wakeId],
         });
         const wake = runs[0];
-        if (wake?.userMessageId === messageId && !isUnfinishedRunStatus(wake.status))
+        if (wake && !isUnfinishedRunStatus(wake.status))
           yield* escalate(parentThreadId, child.id, request.id);
         return;
       }
@@ -250,14 +257,20 @@ const make = Effect.gen(function* () {
     function* (event) {
       if (event.type === "run.updated") {
         const prefix = `message:delegated-task-question:${event.threadId}:`;
-        const messageId = event.payload.userMessageId;
-        if (messageId?.startsWith(prefix) && !isUnfinishedRunStatus(event.payload.status)) {
+        if (!isUnfinishedRunStatus(event.payload.status)) {
           const { messages } = yield* projections.getThreadRecords(event.threadId, ["messages"], {
-            messageIds: [messageId],
+            messageRunIds: [event.payload.id],
+            delegatedQuestionsOnly: true,
           });
-          const source = messages[0]?.notification?.source;
-          if (source?.kind === "delegated_task" && source.childThreadId) {
-            const id = RuntimeRequestId.make(messageId.slice(prefix.length));
+          for (const message of messages) {
+            const source = message.notification?.source;
+            if (
+              !message.id.startsWith(prefix) ||
+              source?.kind !== "delegated_task" ||
+              !source.childThreadId
+            )
+              continue;
+            const id = RuntimeRequestId.make(message.id.slice(prefix.length));
             const request = yield* projections.getRuntimeRequest(source.childThreadId, id);
             if (
               request?.blocking &&

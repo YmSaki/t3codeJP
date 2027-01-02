@@ -344,6 +344,7 @@ export interface ThreadUserInputQuestion extends Omit<
 }
 
 export interface ThreadPendingUserInput {
+  readonly awaitingDelegator?: true;
   readonly escalation?: OrchestrationV2RuntimeRequest["escalation"];
   readonly requestId: RuntimeRequestId;
   readonly createdAt: string;
@@ -568,6 +569,9 @@ export function derivePendingThreadRequests(
           multiSelect: question.multiSelect ?? false,
         })),
         responseCapability,
+        ...(request.blocking && request.escalation === undefined
+          ? { awaitingDelegator: true as const }
+          : {}),
         ...(request.escalation === undefined ? {} : { escalation: request.escalation }),
         dismissible: item.responseMode === "message" || responseCapability === "message",
         ...(item.responseMode === "message" || responseCapability === "message"
@@ -602,6 +606,7 @@ export function derivePendingThreadRequests(
     });
   }
 
+  userInputs.sort((a, b) => Number(!!a.awaitingDelegator) - Number(!!b.awaitingDelegator));
   return { approvals, userInputs };
 }
 
