@@ -38,6 +38,7 @@ import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
 
 import * as McpToolkitSupport from "../../../../testkit/McpToolkitSupport.ts";
+import { CodexProviderCapabilities } from "../../../orchestration-v2/Adapters/CodexAdapterSupport.ts";
 import { ClaudeProviderCapabilities } from "../../../orchestration-v2/Adapters/ClaudeAdapter.ts";
 import * as EventSink from "../../../orchestration-v2/EventSink.ts";
 import * as Orchestrator from "../../../orchestration-v2/Orchestrator.ts";
@@ -1257,6 +1258,141 @@ it.effect("a project read reports the automatic pull that Settings applies", () 
   ),
 );
 
+function scriptedTurns(
+  turns: ReadonlyArray<McpToolkitSupport.ScriptedStartedTurn>,
+  driver: ProviderDriverKind,
+) {
+  const seen = Effect.fnUntraced(function* (
+    predicate: (event: OrchestrationV2DomainEvent) => boolean,
+  ) {
+    const eventSink = yield* EventSink.EventSinkV2;
+    return yield* eventSink.stream({ afterSequence: 0 }).pipe(
+      Stream.filter(({ event }) => predicate(event)),
+      Stream.runHead,
+    );
+  });
+
+  const turnStarted = Effect.fnUntraced(function* (index: number) {
+    const known = new Set(turns.slice(0, index).map((entry) => entry.turn.attemptId));
+    yield* seen(
+      (event) =>
+        event.type === "provider-turn.updated" &&
+        event.payload.status === "running" &&
+        event.payload.runAttemptId !== null &&
+        !known.has(event.payload.runAttemptId),
+    );
+    return turns[index]!;
+  });
+  const completeTurn = Effect.fnUntraced(function* ({
+    turn,
+    events,
+  }: McpToolkitSupport.ScriptedStartedTurn) {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const { providerTurns } = yield* orchestrator.getThreadProjection(turn.threadId);
+    const providerTurn = providerTurns.find((entry) => entry.runAttemptId === turn.attemptId)!;
+    const completedAt = yield* DateTime.now;
+    yield* Queue.offerAll(events, [
+      {
+        type: "provider_turn.updated",
+        driver,
+        providerTurn: { ...providerTurn, status: "completed", completedAt },
+      },
+      {
+        type: "turn.terminal",
+        driver,
+        providerThreadId: providerTurn.providerThreadId,
+        providerTurnId: providerTurn.id,
+        runOrdinal: turn.runOrdinal,
+        status: "completed",
+        failure: null,
+        threadDisposition: "reusable",
+      },
+    ]);
+    yield* seen(
+      (event) =>
+        event.type === "run.updated" &&
+        event.payload.id === turn.runId &&
+        event.payload.status === "completed",
+    );
+  });
+
+  return { seen, turnStarted, completeTurn };
+}
+
+it.live("sends a saved agent profile to the first and next turn of the same thread", () =>
+  Effect.gen(function* () {
+    const cwd = yield* checkpointWorkspace("launch-profile");
+    const driver = ProviderDriverKind.make("codex");
+    const instanceId = ProviderInstanceId.make("codex");
+    const modelSelection = { instanceId, model: "gpt-5.4" };
+    const turns: Array<McpToolkitSupport.ScriptedStartedTurn> = [];
+    const adapter = McpToolkitSupport.makeScriptedProviderAdapter({
+      instanceId,
+      driver,
+      model: modelSelection.model,
+      cwd,
+      capabilities: CodexProviderCapabilities,
+      turns,
+    });
+    const { turnStarted, completeTurn } = scriptedTurns(turns, driver);
+    yield* Effect.gen(function* () {
+      const projectId = ProjectId.make("project:profile");
+      yield* (yield* Project.ProjectService).create({
+        commandId: CommandId.make("create-project"),
+        projectId,
+        title: "Reviewer",
+        workspaceRoot: cwd,
+      });
+      const threads = yield* ThreadManagement.ThreadManagementService;
+      const launches = yield* ThreadLaunch.ThreadLaunchService;
+      const { threadId } = yield* launches.launch({
+        commandId: CommandId.make("launch-profile"),
+        projectId,
+        title: "reviewer",
+        runtimeMode: "approval-required",
+        interactionMode: "default",
+        modelSelection,
+        workspaceStrategy: { type: "root" },
+        createdBy: "user",
+        creationSource: "web",
+        agentProfile: {
+          name: "reviewer",
+          scope: "project",
+          version: 1,
+          driverKind: driver,
+          modelSelection,
+          instructions: "Review tests first.",
+        },
+      });
+      for (const index of [0, 1]) {
+        yield* threads.sendToThread({
+          projectId,
+          threadId,
+          commandId: CommandId.make("send-" + index),
+          messageId: MessageId.make("message-" + index),
+          text: "Please review",
+          attachments: [],
+          mode: "queue",
+          createdBy: "user",
+          creationSource: "web",
+        });
+        const started = yield* turnStarted(index);
+        expect(
+          started.turn.appContext?.find((item) => item.key === "agent_profile")?.text,
+        ).toContain("Review tests first.");
+        yield* completeTurn(started);
+      }
+    }).pipe(
+      Effect.provide(
+        McpToolkitSupport.makeMcpTestBaseLayer({
+          adapterRegistry: ProviderAdapterRegistry.layerSingle(adapter),
+          runEffectWorker: true,
+        }),
+      ),
+    );
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
 it.live("notifyOnCompletion wakes the caller after a restart resumes the launched thread", () =>
   Effect.gen(function* () {
     const cwd = yield* checkpointWorkspace("launch-notice-restart");
@@ -1313,60 +1449,7 @@ it.live("notifyOnCompletion wakes the caller after a restart resumes the launche
         ),
         Layer.fresh,
       );
-    const seen = Effect.fnUntraced(function* (
-      predicate: (event: OrchestrationV2DomainEvent) => boolean,
-    ) {
-      const eventSink = yield* EventSink.EventSinkV2;
-      return yield* eventSink.stream({ afterSequence: 0 }).pipe(
-        Stream.filter(({ event }) => predicate(event)),
-        Stream.runHead,
-      );
-    });
-
-    const turnStarted = Effect.fnUntraced(function* (index: number) {
-      const known = new Set(turns.slice(0, index).map((entry) => entry.turn.attemptId));
-      yield* seen(
-        (event) =>
-          event.type === "provider-turn.updated" &&
-          event.payload.status === "running" &&
-          event.payload.runAttemptId !== null &&
-          !known.has(event.payload.runAttemptId),
-      );
-      return turns[index]!;
-    });
-    const completeTurn = Effect.fnUntraced(function* ({
-      turn,
-      events,
-    }: McpToolkitSupport.ScriptedStartedTurn) {
-      const orchestrator = yield* Orchestrator.OrchestratorV2;
-      const { providerTurns } = yield* orchestrator.getThreadProjection(turn.threadId);
-      const providerTurn = providerTurns.find((entry) => entry.runAttemptId === turn.attemptId)!;
-      const completedAt = yield* DateTime.now;
-      yield* Queue.offerAll(events, [
-        {
-          type: "provider_turn.updated",
-          driver,
-          providerTurn: { ...providerTurn, status: "completed", completedAt },
-        },
-        {
-          type: "turn.terminal",
-          driver,
-          providerThreadId: providerTurn.providerThreadId,
-          providerTurnId: providerTurn.id,
-          runOrdinal: turn.runOrdinal,
-          status: "completed",
-          failure: null,
-          threadDisposition: "reusable",
-        },
-      ]);
-      yield* seen(
-        (event) =>
-          event.type === "run.updated" &&
-          event.payload.id === turn.runId &&
-          event.payload.status === "completed",
-      );
-    });
-
+    const { seen, turnStarted, completeTurn } = scriptedTurns(turns, driver);
     yield* Effect.gen(function* () {
       const orchestrator = yield* Orchestrator.OrchestratorV2;
       const createdAt = "2026-01-01T00:00:00.000Z";
