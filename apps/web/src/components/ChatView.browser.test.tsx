@@ -247,7 +247,10 @@ it("requires review before starting a profiled thread and retries the same launc
       modelSelection: selection,
     },
   };
-  using _environment = installFakeEnvironment([target], { agentProfileLaunch: true });
+  using _environment = installFakeEnvironment([target], {
+    agentProfileLaunch: true,
+    acceptCommands: true,
+  });
   const draftId = DraftId.make("profile-draft");
   useComposerDraftStore
     .getState()
